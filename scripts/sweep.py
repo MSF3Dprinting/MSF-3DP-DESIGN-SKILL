@@ -4,34 +4,64 @@
 Reads the Customizer parameters of a .scad file — the block before `// ===== Derived values =====` (or the
 first module / function), [Hidden] excluded — with their widgets: slider `// [min:max]` or
 `// [min:step:max]`, menu `// [a, b]` / `// [a:Label, b:Label]` / `// [3:M3, 6:M6]`, checkbox (true/false).
-Renders the default set first (T1), then every slider end and every other menu value and checkbox state
-with the other parameters at their defaults (T2 / T3), and classifies each case:
-  PASS   rendered, STL written
-  GUARD  an assert() stopped it — the message is recorded (a working guard is a pass; a GUARD at a slider
-         end is also counted separately: narrow the range unless another parameter makes that end valid)
-  FAIL   any other error, a timeout, or an empty STL
-It refuses to run a case whose parameter is not a Customizer parameter of the file (OpenSCAD would
-silently ignore the -D and the case would test nothing) — for --spec, --params and --fixed alike.
-A model may announce what its STL is:  echo("CHECK expect_bodies=2")  for an all-parts print plate, or
-echo("CHECK view_only expect_bodies=2")  for an assembled view; --check passes that to check_stl.py.
+
+Cases (T1 - T3, references/verification.md §10.1)
+  defaults       the default set (T1)
+  slider cases   every slider at both ends and at --interior values inside its range (default 3, off the
+                 round numbers where the step allows), the other parameters at their defaults (T2)
+  menu cases     every other menu value and checkbox state, the others at their defaults (T2)
+  --per part     all of the above once for every value of the named menu(s): every component, the plate and
+                 the assembly at the slider ends (T2)
+  --random N     N cases that move every slider, menu and checkbox at once (seeded, so reproducible), cycling
+                 through every `part` and `preset` value: the interactions that one-parameter cases never
+                 reach (T2 random probe). The cases are saved as a --spec file for re-runs.
+Each case is classified
+  PASS   rendered, STL written, and no warning that means a broken case
+  GUARD  an assert() stopped it; the message is recorded. In a slider, menu or checkbox case (the other
+         parameters at their defaults) a guard is a T3 failure: the user meets it with one click, so narrow
+         the range or let the sizes that depend on it follow (0 = automatic). A guard at the defaults is a
+         T1 failure. In a --random or --spec case a guard is the right answer to an invalid combination.
+  FAIL   any other error, a timeout, an empty STL, or a warning that means the case did not test what it
+         says: an unknown variable (a -D value OpenSCAD could not read, e.g. Python's True), an unknown
+         module or function, an undefined operation, an argument a module does not have, a 2-manifold or
+         CGAL error.
+A PASS whose STL is byte-identical to the defaults of its group is marked NO EFFECT: the parameter changed
+nothing, usually because the feature it drives is switched off at the defaults. Sweep it again with that
+feature on (--fixed).
+It refuses a case whose parameter is not a Customizer parameter of the file (OpenSCAD would silently ignore
+the -D and the case would test nothing): for --spec, --params, --fixed and --per alike.
+A model announces what its STL is, and the check settings for it, with one echo that --check passes on to
+check_stl.py (the per-variant tokens win over --sections and --allow-bridges):
+  echo("CHECK expect_bodies=2")                           an all-parts print plate
+  echo("CHECK view_only expect_bodies=2")                 an assembled view (not for printing)
+  echo("CHECK sections=5,20 min_wall=1.2 allow_bridges max_size=250")
 
 Usage
   python3 sweep.py part.scad                       # auto cases from the Customizer
   python3 sweep.py part.scad --params wall_t,drain # only these parameters
+  python3 sweep.py part.scad --per part --check    # the auto cases once per component, plate and assembly
+  python3 sweep.py part.scad --random 60 --seed 1 --check --check-every 5 --report docs/verification/export/sweep_random.txt
   python3 sweep.py part.scad --spec cases.json     # explicit cases (see below)
-  python3 sweep.py part.scad --check --sections auto --report tools/sweep_report_$(date +%F).txt
+  python3 sweep.py part.scad --check --sections auto --report docs/verification/export/sweep_report_$(date +%F).txt
   python3 sweep.py part.scad --check --report r.txt --resume      # skip the cases already in r.txt
   python3 sweep.py --merge r1.txt r2.txt --report all.txt       # one report and SUMMARY over chunked runs
 The report is written line by line, so a run that is stopped keeps what it did; --resume continues it.
+Every run starts with a header line that ends in its label (fixed overrides, --per, --random and its seed,
+--spec). --merge keeps every case of every chunk (key: file, label and case name; a later report of the same
+label replaces the earlier line of a case) and --resume skips only the cases recorded under the same label.
 Long sweeps: run in the foreground in chunks (--params a,b,c), one report per chunk, then --merge.
 Every PASS STL is cleaned of zero-area specks (stl_clean.py) before check_stl.py runs; the reason column says so.
 
-cases.json: {"cases": [{"name": "wide", "D": {"dev_w": 150, "part": "holder"}}, ...]}
+cases.json: {"cases": [{"name": "wide", "D": {"dev_w": 150, "part": "holder", "drain": true}}, ...]}
+  JSON true / false / null are written as true / false / undef, never as Python's True / False / None.
 Fixed overrides for every case: --fixed 'part="holder"' --fixed 'fn_export=48'
 """
 import argparse
+import hashlib
+import itertools
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -44,7 +74,12 @@ GROUP = re.compile(r'^\s*/\*\s*\[([^\]]*)\]\s*\*/\s*$')
 END = re.compile(r'^\s*(//\s*=+\s*derived|module\s|function\s)', re.I)
 NUM = r'-?(?:\d+\.?\d*|\.\d+)(?:[eE]-?\d+)?'
 RANGE = re.compile(rf'^\[\s*{NUM}\s*(?::\s*{NUM}\s*){{1,2}}\]$')
-CHECK_RE = re.compile(r'CHECK((?:\s+\w+(?:=[\d.]+)?)+)')
+CHECK_RE = re.compile(r'CHECK((?:\s+\w+(?:=[^\s"]+)?)+)')
+# Warnings that mean the case did not test what it says (keep in step with FATAL in export.sh)
+FATAL = re.compile(r'unknown variable|unknown module|unknown function|undefined operation|not specified as parameter|'
+                   r'too many unnamed arguments|2-manifold|cgal error|unable to convert', re.I)
+RESULT_LINE = re.compile(r"^(PASS|GUARD|FAIL)\s+(.+?)\s+(\d+(?:\.\d+)?)s(?:\s|$)")
+LABEL_RE = re.compile(r" — label: (.*)$")
 
 
 def parse_params(path):
@@ -69,7 +104,7 @@ def parse_params(path):
             info["kind"] = "bool"
         elif spec and RANGE.match(spec):
             nums = [float(x) for x in re.findall(NUM, spec)]
-            info.update(kind="range", min=nums[0], max=nums[-1])
+            info.update(kind="range", min=nums[0], max=nums[-1], step=nums[1] if len(nums) == 3 else None)
         elif spec:
             opts = [o.strip() for o in spec[1:-1].split(",") if o.strip()]
             info.update(kind="dropdown", options=[o.split(":")[0].strip().strip('"') for o in opts])
@@ -81,47 +116,145 @@ def parse_params(path):
     return params
 
 
+def scad_literal(value):
+    """A Python / JSON value as OpenSCAD source: true / false / undef, never True / False / None."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if value is None:
+        return "undef"
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else repr(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(f'"{v}"' if isinstance(v, str) else scad_literal(v) for v in value) + "]"
+    return str(value)
+
+
 def fmt(name, value, params):
-    """Format a -D value: quoted only when the parameter is a string."""
-    v = str(value)
-    if isinstance(value, float) and value.is_integer():
-        v = str(int(value))
-    if params.get(name, {}).get("string") and not v.startswith('"'):
+    """Format a -D override: quoted only when the parameter is a string; booleans as true / false."""
+    is_string = params.get(name, {}).get("string")
+    if isinstance(value, str):
+        v = value
+        if not is_string and v in ("True", "False", "None"):   # Python spelling typed into a spec by hand
+            v = {"True": "true", "False": "false", "None": "undef"}[v]
+    else:
+        v = scad_literal(value)
+    if is_string and not v.startswith('"'):
         v = f'"{v}"'
     return f"{name}={v}"
 
 
-def auto_cases(params, only=None):
-    cases = [{"name": "defaults", "D": {}}]
+def snap(info, v):
+    """A slider value on the slider's grid (its step, else 1 for whole-number sliders, else 0.01)."""
+    lo, hi = info["min"], info["max"]
+    step = info.get("step")
+    if not step:
+        whole = all(float(x).is_integer() for x in (lo, hi)) and re.fullmatch(r'-?\d+', info["default"] or "")
+        step = 1.0 if whole else 0.01
+    k = round((v - lo) / step)
+    out = min(max(lo + k * step, lo), hi)
+    decimals = max(0, -int(f"{step:e}".split("e")[1])) + 2
+    out = round(out, decimals)
+    return int(out) if float(out).is_integer() else out
+
+
+def auto_cases(params, only=None, interior=3):
+    cases = [{"name": "defaults", "D": {}, "kind": "defaults"}]
     for name, info in params.items():
         if only and name not in only:
             continue
         if info["kind"] == "range":
-            cases.append({"name": f"{name}=min({info['min']:g})", "D": {name: info["min"]}, "end": True})
-            cases.append({"name": f"{name}=max({info['max']:g})", "D": {name: info["max"]}, "end": True})
+            try:
+                dflt = float(info["default"])
+            except ValueError:
+                dflt = None
+            for end, v in (("min", info["min"]), ("max", info["max"])):
+                if v != dflt:   # an end at the default is the defaults case itself
+                    cases.append({"name": f"{name}={end}({v:g})", "D": {name: v}, "end": True, "kind": "auto"})
+            seen = {info["min"], info["max"], dflt}
+            for j in range(interior):   # inside the range, off the round numbers (0.037 offset)
+                f = min((j + 1) / (interior + 1) + 0.037, 0.99)
+                v = snap(info, info["min"] + f * (info["max"] - info["min"]))
+                if float(v) in seen:
+                    continue
+                seen.add(float(v))
+                cases.append({"name": f"{name}={v:g}", "D": {name: v}, "kind": "auto"})
         elif info["kind"] == "dropdown":
             for o in info["options"]:
                 if o != info["default"].strip('"'):
-                    cases.append({"name": f"{name}={o}", "D": {name: o}})
+                    cases.append({"name": f"{name}={o}", "D": {name: o}, "kind": "auto"})
         elif info["kind"] == "bool":
             other = "false" if info["default"] == "true" else "true"
-            cases.append({"name": f"{name}={other}", "D": {name: other}})
+            cases.append({"name": f"{name}={other}", "D": {name: other}, "kind": "auto"})
+    return cases
+
+
+def per_cases(params, base, per):
+    """The auto cases once for every combination of the --per menus (a case that sets a --per menu is dropped:
+    the group's own defaults case covers it)."""
+    names = list(per)
+    values = [params[p]["options"] if params[p]["kind"] == "dropdown" else ["true", "false"] for p in names]
+    out = []
+    for combo in itertools.product(*values):
+        tag = ",".join(f"{p}={v}" for p, v in zip(names, combo))
+        for c in base:
+            if any(p in c["D"] for p in names):
+                continue
+            d = dict(zip(names, combo)); d.update(c["D"])
+            out.append(dict(c, name=f"{tag}:{c['name']}", D=d, group=tag))
+    return out
+
+
+def random_cases(params, n, seed, only=None, skip=(), p_end=0.25):
+    """n cases that set every slider, menu and checkbox at once; `part` and `preset` cycle through all values."""
+    rng = random.Random(seed)
+    cycled = [p for p in ("part", "preset") if p in params and params[p]["kind"] == "dropdown" and p not in skip]
+    cases = []
+    for i in range(n):
+        d, k = {}, i
+        for p in cycled:
+            opts = params[p]["options"]
+            d[p] = opts[k % len(opts)]
+            k //= len(opts)
+        for name, info in params.items():
+            if name in d or name in skip or (only and name not in only):
+                continue
+            if info["kind"] == "range":
+                r = rng.random()
+                v = info["min"] if r < p_end / 2 else info["max"] if r < p_end else rng.uniform(info["min"], info["max"])
+                d[name] = snap(info, v)
+            elif info["kind"] == "dropdown":
+                d[name] = rng.choice(info["options"])
+            elif info["kind"] == "bool":
+                d[name] = rng.choice(["true", "false"])
+        cases.append({"name": f"random_{i + 1:02d}", "D": d, "kind": "random"})
     return cases
 
 
 def check_args_from(out):
-    """Parse `ECHO: "CHECK expect_bodies=2 view_only"` into check_stl keyword arguments."""
+    """Parse `ECHO: "CHECK expect_bodies=2 view_only sections=5,20 min_wall=1.2"` into check_stl arguments."""
     m = CHECK_RE.search(out)
     if not m:
         return {}
     ca = {}
     for tok in m.group(1).split():
-        if tok.startswith("expect_bodies="):
-            ca["expect_bodies"] = int(float(tok.split("=")[1]))
-        elif tok.startswith("max_size="):
-            ca["max_size"] = float(tok.split("=")[1])
-        elif tok == "view_only":
-            ca["view_only"] = True
+        key, _, val = tok.partition("=")
+        try:
+            if key == "expect_bodies":
+                ca["expect_bodies"] = int(float(val))
+            elif key == "max_size":
+                ca["max_size"] = float(val)
+            elif key == "view_only":
+                ca["view_only"] = True
+            elif key == "sections":
+                ca["sections"] = "" if val in ("", "none") else val
+            elif key == "min_wall":
+                ca["min_wall"] = float(val)
+            elif key == "allow_bridges":
+                ca["allow_bridges"] = True
+        except ValueError:
+            pass
     return ca
 
 
@@ -129,69 +262,118 @@ def run_case(openscad, scad, case, params, fixed, outdir, timeout):
     stl = os.path.join(outdir, re.sub(r"[^\w.=-]+", "_", case["name"]) + ".stl")
     if os.path.exists(stl):
         os.remove(stl)
+    defs = [fmt(k, v, params) for k, v in case["D"].items()] + list(fixed)
     cmd = [openscad, "-o", stl, "--export-format", "binstl"]
-    for k, v in case["D"].items():
-        cmd += ["-D", fmt(k, v, params)]
-    for f in fixed:
-        cmd += ["-D", f]
+    for d in defs:
+        cmd += ["-D", d]
     cmd.append(scad)
+    base = {"name": case["name"], "D": defs, "stl": None}
     t0 = time.time()
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         out, rc = p.stdout + p.stderr, p.returncode
     except subprocess.TimeoutExpired:
-        return {"name": case["name"], "status": "FAIL", "reason": f"timeout after {timeout} s", "stl": None, "seconds": timeout}
+        return dict(base, status="FAIL", reason=f"timeout after {timeout} s", seconds=timeout)
     secs = round(time.time() - t0, 1)
     lines = [re.sub(r"^\[OpenSCAD[^\]]*\]:\s*", "", l) for l in out.splitlines()]   # tolerate an older wrapper's prefix
-    if rc == 0 and os.path.exists(stl) and os.path.getsize(stl) > 84:
-        warn = [l for l in lines if l.startswith("WARNING")]
-        return {"name": case["name"], "status": "PASS", "reason": "; ".join(warn[:3]), "stl": stl, "seconds": secs,
-                "check_args": check_args_from(out)}
+    fatal = [l for l in lines if l.startswith(("WARNING", "ERROR")) and FATAL.search(l)]
+    unknown = [l for l in fatal if "unknown" in l.lower()]
+    if unknown:   # a name OpenSCAD could not resolve: the case is broken whatever a guard says next
+        return dict(base, status="FAIL", reason="broken case: " + unknown[0].strip()[:300], seconds=secs)
     m = next((l for l in lines if "Assertion" in l and "ERROR" in l), None)
     if m:
-        return {"name": case["name"], "status": "GUARD", "reason": m.strip()[:300], "stl": None, "seconds": secs}
+        return dict(base, status="GUARD", reason=m.strip()[:300], seconds=secs)
+    if fatal:
+        return dict(base, status="FAIL", reason="broken case: " + fatal[0].strip()[:300], seconds=secs)
+    if rc == 0 and os.path.exists(stl) and os.path.getsize(stl) > 84:
+        warn = [l for l in lines if l.startswith("WARNING")]
+        sig = hashlib.sha1(open(stl, "rb").read()).hexdigest()   # before stl_clean touches it
+        return dict(base, status="PASS", reason="; ".join(warn[:3]), stl=stl, seconds=secs,
+                    check_args=check_args_from(out), sig=sig)
     err = [l for l in lines if l.startswith(("ERROR", "WARNING")) or "FAILED" in l]
     reason = err[0] if err else ("no geometry: " + next((l for l in lines if "empty" in l.lower()), "no STL written"))
-    return {"name": case["name"], "status": "FAIL", "reason": reason.strip()[:300], "stl": None, "seconds": secs}
+    return dict(base, status="FAIL", reason=reason.strip()[:300], seconds=secs)
 
 
-def done_cases(report):
-    """Case names already recorded in an earlier (possibly interrupted) report."""
-    names = {}
+def read_label(header):
+    m = LABEL_RE.search(header)
+    return m.group(1) if m else None
+
+
+def done_cases(report, label):
+    """Case lines already recorded under the same label in an earlier (possibly interrupted) report.
+    A report written before labels existed matches any run."""
+    names, cur = {}, None
     if report and os.path.exists(report):
         for line in open(report, encoding="utf-8"):
+            line = line.rstrip("\n")
+            if line.startswith("sweep of"):
+                cur = read_label(line)
+                continue
             m = RESULT_LINE.match(line)
-            if m:
-                names[m.group(2).strip()] = line.rstrip("\n")
+            if m and (cur is None or cur == label):
+                names[m.group(2).strip()] = line
     return names
 
 
-RESULT_LINE = re.compile(r"^(PASS|GUARD|FAIL)\s+(\S+)\s+[\d.]+s(?:\s|$)")
+def summarize(case_lines):
+    """SUMMARY lines for a list of report lines; returns (lines, exit code)."""
+    n = {s: sum(1 for l in case_lines if l.startswith(s)) for s in ("PASS", "GUARD", "FAIL")}
+    out = [f"SUMMARY: {n['PASS']} PASS, {n['GUARD']} GUARD, {n['FAIL']} FAIL of {len(case_lines)}"]
+    t3 = [RESULT_LINE.match(l).group(2).strip() for l in case_lines if l.startswith("GUARD") and "T3:" in l]
+    if t3:
+        out.append(f"T3 FAIL ({len(t3)}): stopped by a guard with the other parameters at their defaults: {', '.join(t3)} — "
+                   "the user meets this with one click: narrow the range, or let the sizes that depend on it follow "
+                   "(0 = automatic) (T3, references/verification.md)")
+    noeff = [RESULT_LINE.match(l).group(2).strip() for l in case_lines if l.startswith("PASS") and "NO EFFECT" in l]
+    if noeff:
+        shown = ", ".join(noeff[:20]) + (f" … ({len(noeff) - 20} more)" if len(noeff) > 20 else "")
+        out.append(f"NO EFFECT ({len(noeff)}): the STL equals the defaults of its group: {shown} — the parameter shapes another "
+                   "part (sweep with --per part) or drives a feature that is off at the defaults (sweep again with it on: "
+                   "--fixed), or it is preview-only")
+    return out, (1 if n["FAIL"] or t3 else 0)
 
 
 def merge(reports, out):
-    """Combine chunk reports: the last line per case wins; one SUMMARY for all."""
-    cases, heads = {}, []
+    """Combine chunk reports. Key = (file, label, case name): every chunk keeps its cases; within one label a
+    later line of the same case replaces the earlier one (a re-run). One SUMMARY for all."""
+    chunks = {}
     for r in reports:
+        key = (os.path.basename(r), "?")
         for line in open(r, encoding="utf-8"):
             line = line.rstrip("\n")
+            if line.startswith("sweep of"):
+                scad = line[len("sweep of "):].split(" — ")[0]
+                label = read_label(line)
+                key = (scad, label) if label is not None else (scad, "? " + os.path.basename(r))
+                chunks.setdefault(key, {"heads": [], "cases": {}})["heads"].append(line)
+                continue
             m = RESULT_LINE.match(line)
             if m:
-                cases[m.group(2)] = line
-            elif line.startswith("sweep of"):
-                heads.append(line)
-    n = {s: sum(1 for l in cases.values() if l.startswith(s)) for s in ("PASS", "GUARD", "FAIL")}
-    ends = [c for c, l in cases.items() if l.startswith("GUARD") and ("=min(" in c or "=max(" in c)]
-    lines = [f"merged report of {len(reports)} chunk(s):"] + ["  " + h for h in heads] + list(cases.values())
-    lines.append(f"SUMMARY: {n['PASS']} PASS, {n['GUARD']} GUARD, {n['FAIL']} FAIL of {len(cases)}")
-    if ends:
-        lines.append(f"SLIDER ENDS STOPPED BY A GUARD ({len(ends)}): {', '.join(ends)} — narrow these ranges unless another "
-                     "parameter makes the end valid (T3)")
-    text = "\n".join(lines) + "\n"
+                chunks.setdefault(key, {"heads": [], "cases": {}})["cases"][m.group(2).strip()] = line
+    lines, all_cases = [f"merged report of {len(reports)} report(s), {len(chunks)} chunk(s):"], []
+    for c in chunks.values():
+        lines += c["heads"] + list(c["cases"].values())
+        all_cases += list(c["cases"].values())
+    summ, rc = summarize(all_cases)
+    text = "\n".join(lines + summ) + "\n"
     if out:
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
         open(out, "w", encoding="utf-8").write(text)
     print(text, end="")
-    return 1 if n["FAIL"] else 0
+    return rc
+
+
+def pick_openscad():
+    here = os.path.dirname(os.path.abspath(__file__))
+    fast = os.path.join(here, "openscad-fast")
+    if os.path.exists(fast):
+        try:
+            if subprocess.run(["bash", fast, "--version"], capture_output=True, timeout=60).returncode == 0:
+                return fast
+        except Exception:
+            pass
+    return "openscad"
 
 
 def main(argv=None):
@@ -199,12 +381,18 @@ def main(argv=None):
     ap.add_argument("scad", nargs="?")
     ap.add_argument("--merge", nargs="+", metavar="REPORT", help="combine chunk reports into --report")
     ap.add_argument("--spec", help="JSON file with explicit cases")
-    ap.add_argument("--params", help="comma list: only sweep these parameters")
+    ap.add_argument("--params", help="comma list: only sweep (or randomise) these parameters")
     ap.add_argument("--fixed", action="append", default=[], help="-D override applied to every case, e.g. 'part=\"holder\"'")
+    ap.add_argument("--per", default="", help="comma list of menus or checkboxes: run the auto cases once per value (e.g. part)")
+    ap.add_argument("--interior", type=int, default=3, help="slider values inside the range per slider (default 3; 0 = ends only)")
+    ap.add_argument("--random", type=int, default=0, metavar="N", help="N random multi-parameter cases instead of the auto cases")
+    ap.add_argument("--seed", type=int, default=1, help="seed of --random (default 1)")
     ap.add_argument("--openscad", default=None, help="default: openscad-fast (Manifold) if it works, else openscad")
     ap.add_argument("--out", default="sweep_out")
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--check", action="store_true", help="run check_stl.py on every PASS case")
+    ap.add_argument("--check-every", type=int, default=1, metavar="K",
+                    help="with --check: sections and walls on every K-th PASS case only, the mesh checks on all (default 1)")
     ap.add_argument("--sections", default="", help="passed to check_stl.py (numbers, NN%%, top-D or auto)")
     ap.add_argument("--allow-bridges", action="store_true")
     ap.add_argument("--report", default="", help="write the text report here, line by line")
@@ -214,40 +402,53 @@ def main(argv=None):
         return merge(a.merge, a.report)
     if not a.scad:
         ap.error("give the .scad file (or --merge REPORT ...)")
+    if sum(bool(x) for x in (a.spec, a.random, a.per)) > 1:
+        ap.error("--spec, --random and --per are separate kinds of run: use one at a time")
 
-    if a.openscad is None:
-        here = os.path.dirname(os.path.abspath(__file__))
-        fast = os.path.join(here, "openscad-fast")
-        a.openscad = "openscad"
-        if os.path.exists(fast):
-            try:
-                if subprocess.run(["bash", fast, "--version"], capture_output=True, timeout=60).returncode == 0:
-                    a.openscad = fast
-            except Exception:
-                pass
+    a.openscad = a.openscad or pick_openscad()
     if a.openscad.endswith("openscad-fast") and not os.access(a.openscad, os.X_OK):
         os.chmod(a.openscad, 0o755)   # git does not always keep the executable bit
     params = parse_params(a.scad)
+    only = set(p.strip() for p in a.params.split(",") if p.strip()) if a.params else None
+    if only and only - set(params):
+        print("REFUSED: --params names that are not Customizer parameters of the file:", ", ".join(sorted(only - set(params))))
+        return 2
+    fixed_names = {f.split("=", 1)[0].strip() for f in a.fixed}
+    per = [p.strip() for p in a.per.split(",") if p.strip()]
+    bad_per = [p for p in per if p not in params or params[p]["kind"] not in ("dropdown", "bool")]
+    if bad_per:
+        print("REFUSED: --per needs menus or checkboxes of the file:", ", ".join(bad_per))
+        return 2
     if a.spec:
         spec = json.load(open(a.spec))
         if not isinstance(spec, dict) or not isinstance(spec.get("cases"), list):
             print('REFUSED: --spec must be a JSON object {"cases": [{"name": ..., "D": {...}}, ...]}')
             return 2
-        cases = spec["cases"]
+        cases = [dict(c, kind="spec") for c in spec["cases"]]
+    elif a.random:
+        cases = random_cases(params, a.random, a.seed, only, skip=fixed_names)
     else:
-        only = set(p.strip() for p in a.params.split(",") if p.strip()) if a.params else None
-        if only and only - set(params):
-            print("REFUSED: --params names that are not Customizer parameters of the file:", ", ".join(sorted(only - set(params))))
-            return 2
-        cases = auto_cases(params, only)
-    fixed_names = {f.split("=", 1)[0].strip() for f in a.fixed}
+        cases = auto_cases(params, only, max(0, a.interior))
+        if per:
+            cases = per_cases(params, cases, per)
     unknown = sorted(({k for c in cases for k in c["D"]} | fixed_names) - set(params))
     if unknown:
         print("REFUSED: these are not Customizer parameters of the file (OpenSCAD would ignore them):", ", ".join(unknown))
         return 2
     os.makedirs(a.out, exist_ok=True)
-    previous = done_cases(a.report) if a.resume else {}
-    rep = open(a.report, "a" if a.resume else "w", encoding="utf-8") if a.report else None
+    if a.random:
+        rpath = os.path.join(a.out, f"random_cases_seed{a.seed}.json")
+        json.dump({"cases": [{"name": c["name"], "D": c["D"]} for c in cases]}, open(rpath, "w"), indent=1)
+
+    label = "; ".join(x for x in (("fixed " + " ".join(a.fixed)) if a.fixed else "",
+                                  ("per " + ",".join(per)) if per else "",
+                                  f"random {a.random} seed {a.seed}" if a.random else "",
+                                  ("spec " + os.path.basename(a.spec)) if a.spec else "") if x) or "defaults"
+    previous = done_cases(a.report, label) if a.resume else {}
+    rep = None
+    if a.report:
+        os.makedirs(os.path.dirname(os.path.abspath(a.report)), exist_ok=True)
+        rep = open(a.report, "a" if a.resume else "w", encoding="utf-8")
 
     def emit(line):
         print(line, flush=True)
@@ -255,16 +456,30 @@ def main(argv=None):
             rep.write(line + "\n"); rep.flush()
 
     emit(f"sweep of {a.scad} — {len(cases)} cases — {time.strftime('%Y-%m-%d %H:%M')} — engine {os.path.basename(a.openscad)}"
-         + (f" — resuming, {len(previous)} cases already done" if previous else ""))
-    results = []
+         + (f" — resuming, {len(previous)} cases already done" if previous else "")
+         + (f" — cases saved in {rpath}" if a.random else "") + f" — label: {label}")
+    results, case_lines, ref_sig, n_pass = [], [], {}, 0
     for c in cases:
+        group = c.get("group", "")
         if c["name"] in previous:
-            st = previous[c["name"]].split()[0]
-            results.append({"name": c["name"], "status": st, "end": c.get("end", False),
-                            "reason": previous[c["name"]], "resumed": True})
+            line = previous[c["name"]]
+            results.append({"name": c["name"], "status": line.split()[0], "reason": line, "resumed": True})
+            case_lines.append(line)
+            if c["kind"] == "defaults" or c["name"].endswith(":defaults"):   # the reference for NO EFFECT, if its STL is still there
+                old = os.path.join(a.out, re.sub(r"[^\w.=-]+", "_", c["name"]) + ".stl")
+                if os.path.exists(old):
+                    ref_sig[group] = hashlib.sha1(open(old, "rb").read()).hexdigest()
             continue
         r = run_case(a.openscad, a.scad, c, params, a.fixed, a.out, a.timeout)
-        r["end"] = c.get("end", False)
+        is_defaults = c["kind"] == "defaults"
+        if is_defaults and r["status"] == "PASS":
+            ref_sig[group] = r["sig"]
+        if r["status"] == "GUARD" and is_defaults:
+            r["status"], r["reason"] = "FAIL", "T1: the defaults are stopped by a guard — " + r["reason"]
+        elif r["status"] == "GUARD" and c["kind"] == "auto":
+            r["reason"] = "T3: " + r["reason"]
+        if r["status"] == "PASS" and c["kind"] == "auto" and ref_sig.get(group) == r.get("sig"):
+            r["reason"] = "NO EFFECT (same STL as the defaults)" + ("; " + r["reason"] if r["reason"] else "")
         if r["status"] == "PASS" and a.check:
             try:
                 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -273,7 +488,12 @@ def main(argv=None):
                 nspeck, _ = clean(r["stl"])
                 if nspeck:
                     r["reason"] = (r["reason"] + "; " if r["reason"] else "") + f"{nspeck} speck(s) removed by stl_clean"
-                chk = check_file(r["stl"], sections=a.sections, allow_bridges=a.allow_bridges, **r.get("check_args", {}))
+                kw = {"sections": a.sections, "allow_bridges": a.allow_bridges}
+                kw.update(r.get("check_args", {}))
+                n_pass += 1
+                if a.check_every > 1 and (n_pass - 1) % a.check_every:
+                    kw["sections"] = ""   # the mesh checks on every case, sections and walls on every K-th
+                chk = check_file(r["stl"], **kw)
                 if not chk["ok"]:
                     r["status"] = "FAIL"
                     r["reason"] = "check_stl: " + "; ".join(chk["fail"])
@@ -282,19 +502,21 @@ def main(argv=None):
             except Exception as e:  # pragma: no cover
                 r["status"] = "FAIL"
                 r["reason"] = f"check_stl could not run: {e}"
+        if r["status"] == "FAIL" and c["kind"] in ("random", "spec"):
+            r["reason"] += "  | -D " + " ".join(r["D"])   # the combination, so the case can be run again by hand
+        r.pop("sig", None)
         results.append(r)
-        emit(f"{r['status']:5s}  {r['name']:40s} {r['seconds']:>6}s  {r['reason']}")
-    n = {s: sum(1 for r in results if r["status"] == s) for s in ("PASS", "GUARD", "FAIL")}
-    ends = [r["name"] for r in results if r["status"] == "GUARD" and r.get("end")]
-    emit(f"SUMMARY: {n['PASS']} PASS, {n['GUARD']} GUARD, {n['FAIL']} FAIL of {len(results)}")
-    if ends:
-        emit(f"SLIDER ENDS STOPPED BY A GUARD ({len(ends)}): {', '.join(ends)} — narrow these ranges unless another "
-             "parameter makes the end valid (T3)")
+        line = f"{r['status']:5s}  {r['name']:40s} {r['seconds']:>6}s  {r['reason']}"
+        case_lines.append(line)
+        emit(line)
+    summ, rc = summarize(case_lines)
+    for line in summ:
+        emit(line)
     if rep:
         rep.close()
     with open(os.path.join(a.out, "sweep_results.json"), "w") as f:
         json.dump(results, f, indent=2)
-    return 1 if n["FAIL"] else 0
+    return rc
 
 
 if __name__ == "__main__":

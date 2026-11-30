@@ -24,7 +24,7 @@ The engine makes the difference (wasm‑CGAL is *slower* than native CGAL; wasm�
 | Field laptops that only open the Customizer and export STL | any version ≥ 2021.01 | slow CGAL render, but works; recommend a snapshot |
 | **Language level of every `.scad` you write** | **2021.01** | so every install opens it: no `roof()`, `textmetrics()`, `fontmetrics()`, colour export, object literals; `assert()`, `$preview`, `is_undef()`, function literals, `offset()`, `text()` are fine |
 
-Put `assert(version_num() >= 20210100, "OpenSCAD 2021.01 or newer is required");` in `common.scad` (below the parameters) and record the exporter version in `stl/EXPORT_LOG.txt` and the DATASHEET.
+Put `assert(version_num() >= 20210100, "OpenSCAD 2021.01 or newer is required");` in `common.scad` (below the parameters) and record the exporter version in `docs/verification/export/EXPORT_LOG.txt` (export.sh writes it) and the DATASHEET.
 
 ### 6.2 Backend and speed
 - `openscad-fast` always runs Manifold. Snapshots from August 2025 on: Manifold is the default; older snapshots: Preferences → Advanced → 3D Rendering → Backend = Manifold, or `--backend=manifold`. 2021.01: CGAL only.
@@ -100,7 +100,7 @@ Checked by `lint_customizer.py` on the working file and on the Customizer file (
 - **Internal switches are expressions** (`build_part = is_undef(ctx) ? true : false;`), never literal booleans in the parameter block — a literal would appear in the Customizer and be swept (a hidden `build_part = true` once swept to an empty STL).
 - Every functional dimension is user‑definable — grip, wall, hole, clearance — never only auto‑derived from another value. Selections are menus, not extra files: the part selector, per‑side toggles (left/right wing, solid/perforated per wall), the mounting method.
 - Validate with `assert()` and clear messages; fail loudly instead of producing broken geometry. Asserts on derived floats use a tolerance (`>= x - 0.001`). Guards refuse only physically impossible combinations; where the geometry can adapt (a tab widening for a larger washer, a hole moved to stay on its tab, a bend radius growing for a wider zip tie), adapt and `echo` a `NOTE` instead of refusing. The default parameter set passes every guard.
-- Choose ranges so that each slider end renders with the other parameters at their defaults (`sweep.py` lists the ends stopped by a guard); narrow a range that always fails at one end. A guard at an end is acceptable only when another parameter makes that end valid.
+- Choose ranges so that every slider position renders with the other parameters at their defaults: `sweep.py` tries both ends and three values inside the range, and a guard there is a T3 failure — the user meets it with one click. Narrow the range, or let the sizes that depend on it follow (0 = automatic). A guard is the answer only to a combination of several changed parameters (the random probe, `sweep.py --random`).
 - A parameter does what its name says. Never offer a setting whose name promises an effect the geometry cannot deliver.
 - `$fn` follows `fn_preview` / `fn_export` from common.scad in the working file; the Customizer file sets `facets` under `[Hidden]` (flatten_scad.py does it). Text strings are parameters; colours are set by the filament — models never specify colours outside preview.
 - Any open‑top pocket, holder or socket that can collect fluid carries a drain parameter (§8.1); any tall or narrow part carries brim ears (§5.1).

@@ -184,13 +184,15 @@ module kit_nut_well(m, nyloc = false, depth = undef) {
 }
 
 // ---------------------------------------------------------------- Several parts on one plate --------
-function _sum(v, i = 0) = i >= len(v) ? 0 : v[i] + _sum(v, i + 1);
+// Sum of v[i..]: a dot product, not recursion (a recursive sum over a long list crashed openscad-fast, R17).
+function _sum(v, i = 0) = i >= len(v) ? 0 : [for (k = [i : len(v) - 1]) v[k]] * [for (k = [i : len(v) - 1]) 1];
 function _before(v, i) = i <= 0 ? 0 : _sum([for (k = [0 : i - 1]) v[k]]);
 
 // All parts of an item on one print plate, each child in its own print position and centred on the origin
 // in XY; sizes = [[x, y], ...] = the footprint of each child. The children are laid out in a row along X,
 // or along Y when the row is wider than the bed; a guard stops when neither fits. It announces the number
-// of bodies for the checks (CHECK line read by export.sh and sweep.py).
+// of bodies and the plate's size limit (the bed, not the 200 mm part limit) for the checks (CHECK line read
+// by export.sh and sweep.py).
 module print_plate(sizes, gap = 5, bed = bed_size, bodies = undef) {
     n = len(sizes);
     assert($children == n, str("print_plate: ", $children, " children but ", n, " sizes"));
@@ -200,7 +202,7 @@ module print_plate(sizes, gap = 5, bed = bed_size, bodies = undef) {
     col = !row && sy <= bed[1] && max(xs) <= bed[0];
     assert(row || col, str("the parts do not fit on one ", bed[0], " x ", bed[1], " mm plate (", round(sx), " x ",
                            round(max(ys)), " or ", round(max(xs)), " x ", round(sy), " mm) - print them one by one"));
-    echo(str("CHECK expect_bodies=", is_undef(bodies) ? n : bodies));
+    echo(str("CHECK expect_bodies=", is_undef(bodies) ? n : bodies, " max_size=", max(bed[0], bed[1])));
     for (i = [0 : n - 1])
         translate(row ? [-sx / 2 + _before(xs, i) + i * gap + xs[i] / 2, 0, 0]
                       : [0, -sy / 2 + _before(ys, i) + i * gap + ys[i] / 2, 0])

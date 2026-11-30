@@ -3,6 +3,7 @@
 
 Works on any part: it reads only the mesh, never the design. Checks (workflow §10.1):
   T4  watertight / winding / volume / body count          T5  bounding box vs --max-size
+      + zero-area faces counted in the file as shipped (before any repair; R15)
   T6  sits on Z = 0, bed-contact % of the footprint        T7  sloped overhangs (angle from vertical)
   T8  horizontal downward faces above the bed (bridges)    T19 sections: piece count + wall thickness
   plus a size budget (triangles, file size) and a slender-part warning (brim ears)
@@ -13,6 +14,7 @@ Usage
   python3 check_stl.py part.stl --allow-bridges --json report.json
   python3 check_stl.py plate.stl --expect-bodies 2                # an "all parts" print plate
   python3 check_stl.py assembly.stl --view-only --expect-bodies 2  # assembled view: not a print file
+  python3 check_stl.py part.stl --min-area 0.02                   # second overhang pass: small ledges, thin sheets
 
 Options
   --limit 45          overhang limit, degrees from vertical (60 only where the brief allows it)
@@ -28,7 +30,8 @@ Options
                       top-D (D mm below the top face), or "auto" = every 2.5 mm from 0.3 mm plus 0.3 mm
                       below the top (every height band that holds a feature, and the top face)
   --view-only         the STL is an assembled view, not a print file: only T4 (watertight, winding,
-                      bodies) and T5 run; print position, overhangs and bridges are skipped
+                      bodies) runs; the size limit, print position, overhangs and bridges are skipped (the
+                      parts are printed one by one, so the assembly may be larger than the bed)
   --allow-bridges     documented bridges do not fail the check (they are still listed)
   --single-piece      a section with more than one piece is a failure (default: a warning, because
                       legs and separate walls legitimately give several pieces)
@@ -171,10 +174,12 @@ def check_file(path, limit=45.0, tol=0.05, min_area=0.5, sliver=0.001, bed_tol=0
                single_piece=False, view_only=False, max_triangles=60000, max_mb=3.0):
     """sections: a list of heights (mm) or a --sections string (see section_heights)."""
     r = {"file": path, "fail": [], "warn": []}
-    mesh = trimesh.load(path, force="mesh")
-    if mesh.is_empty or len(mesh.faces) == 0:
+    raw = trimesh.load(path, force="mesh", process=False)   # the file as shipped: nothing merged or repaired
+    if raw.is_empty or len(raw.faces) == 0:
         r["fail"].append("empty mesh")
         return r
+    r["zero_area_faces"] = int((raw.area_faces < 1e-6).sum())
+    mesh = trimesh.load(path, force="mesh")
 
     r["triangles"] = int(len(mesh.faces))
     lo, hi = mesh.bounds
@@ -205,17 +210,21 @@ def check_file(path, limit=45.0, tol=0.05, min_area=0.5, sliver=0.001, bed_tol=0
     if r["triangles"] > max_triangles or r["file_mb"] > max_mb:
         r["warn"].append(f"{r['triangles']} triangles / {r['file_mb']} MB — above the budget of {max_triangles} triangles / {max_mb} MB per part; lower $fn / slices")
 
-    # T5
-    if max(r["size"]) > max_size:
-        r["fail"].append(f"size {r['size']} exceeds {max_size} mm on an axis — split the part")
+    if r["zero_area_faces"]:
+        r["warn"].append(f"{r['zero_area_faces']} zero-area face(s) in the file as shipped — coincident or tangent faces; "
+                         "boolean hygiene (references/openscad-environment.md §6.2) if they appear at the defaults")
 
-    if view_only:   # an assembled view is for looking at, not for printing: no print-position checks
+    if view_only:   # an assembled view is for looking at, not for printing: no size limit, no print-position checks
         r["view_only"] = True
         r["sections"] = []
         r["bridges"] = []
         r["worst_overhang_deg"] = None
         r["ok"] = not r["fail"]
         return r
+
+    # T5
+    if max(r["size"]) > max_size:
+        r["fail"].append(f"size {r['size']} exceeds {max_size} mm on an axis — split the part")
 
     # T6 — print position and bed contact
     if abs(r["min_z"]) > 0.01:
@@ -333,9 +342,10 @@ def print_report(r, quiet=False):
         print("  FAIL:", "; ".join(r["fail"]))
         return
     print(f"  triangles {r['triangles']}   size X/Y/Z {r['size']} mm   min Z {r['min_z']}")
-    print(f"  watertight {r['watertight']}   winding {r['winding_consistent']}   bodies {r['bodies']}   volume {r['volume']} mm³")
+    print(f"  watertight {r['watertight']}   winding {r['winding_consistent']}   bodies {r['bodies']}   volume {r['volume']} mm³"
+          f"   zero-area faces {r.get('zero_area_faces', 0)}")
     if r.get("view_only"):
-        print("  assembled view (--view-only): print position, overhang, bridge and section checks skipped")
+        print("  assembled view (--view-only): size limit, print position, overhang, bridge and section checks skipped")
         for w in r["warn"]:
             print("  WARN:", w)
         for f in r["fail"]:
@@ -378,7 +388,7 @@ def main(argv=None):
     ap.add_argument("--sections", type=str, default="")
     ap.add_argument("--allow-bridges", action="store_true")
     ap.add_argument("--single-piece", action="store_true", help="fail when a section has more than one piece")
-    ap.add_argument("--view-only", action="store_true", help="assembled view: only watertightness, winding, bodies and size")
+    ap.add_argument("--view-only", action="store_true", help="assembled view: only watertightness, winding and bodies (no size limit)")
     ap.add_argument("--max-triangles", type=int, default=60000)
     ap.add_argument("--max-mb", type=float, default=3.0)
     ap.add_argument("--json", type=str, default="")

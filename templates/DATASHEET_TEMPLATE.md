@@ -118,8 +118,8 @@
 ## VERIFICATION (from the build)
 | Test | Result | Evidence |
 |---|---|---|
-| Render at defaults + sweep (T1-T3) | | tools/sweep_report_<date>.txt |
-| Watertight, bodies, size, print position (T4-T6) | | tools/check output |
+| Render at defaults + sweep + random probe (T1-T3) | | docs/verification/export/sweep_report_<date>.txt |
+| Watertight, bodies, size, print position (T4-T6) | | docs/verification/export/<variant>.check.json |
 | Overhangs / bridges (T7-T8, two passes) | worst <x>°; bridges: none / documented | |
 | Sections and walls (T19) | | |
 | Customizer file: exact five-line header, identical geometry (T22) | | flatten_scad.py --verify |
@@ -130,7 +130,7 @@
 
 ## ATTACHMENTS
 - Files in the package: <item>.scad, <item>_customizer.scad, STLs (one per identical item, with parameter sets and colour-change heights), coupon, renders, tools, brief - none of them containing personal data
-- Designed by Claude (Anthropic) using the MSF 3D printing design skill v<version> — https://github.com/MSF3Dprinting/MSF-3DP-DESIGN-SKILL — for verification and accountability; exporter OpenSCAD 2025.07.18 (Manifold) — recorded in stl/EXPORT_LOG.txt
+- Designed by Claude (Anthropic) using the MSF 3D printing design skill v<version> — https://github.com/MSF3Dprinting/MSF-3DP-DESIGN-SKILL — for verification and accountability; exporter OpenSCAD 2025.07.18 (Manifold) — recorded in docs/verification/export/EXPORT_LOG.txt
 
 | Role | Name | Date |
 |---|---|---|

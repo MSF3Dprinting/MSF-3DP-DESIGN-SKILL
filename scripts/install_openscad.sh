@@ -34,10 +34,15 @@ if [ -n "$SNAP" ]; then
   fi
 fi
 
-# 4. python tooling for the checks (shapely + rtree + networkx for sections, scipy for the footprint)
+# 4. python tooling for the checks (shapely + rtree + networkx for sections, scipy for the footprint), installed for
+#    the python3 that runs the scripts: a plain `pip` can belong to another Python in the same image
 PY_PKGS="trimesh numpy scipy shapely rtree networkx pillow matplotlib"
-timeout 300 pip install -q $PY_PKGS --break-system-packages 2>/dev/null \
-  || timeout 300 pip install -q $PY_PKGS 2>&1 | tail -1      # older pip has no --break-system-packages
+PIP="python3 -m pip"; $PIP --version >/dev/null 2>&1 || PIP="pip"
+pipi() { timeout 300 $PIP install -q "$@" --break-system-packages 2>/dev/null \
+           || timeout 300 $PIP install -q "$@" 2>&1 | tail -1; }   # older pip has no --break-system-packages
+pipi $PY_PKGS
+# a system Pillow built for another Python version shadows the new one ("cannot import name '_imaging'")
+python3 -c "import PIL.Image" 2>/dev/null || pipi --ignore-installed pillow
 
 # 5. FAST GEOMETRY EXPORT: OpenSCAD 2025.07 with the Manifold engine, from the npm package openscad-wasm
 #    (npmjs.org is on the sandbox allow-list; files.openscad.org is not). 4-28x faster than 2021.01 CGAL on

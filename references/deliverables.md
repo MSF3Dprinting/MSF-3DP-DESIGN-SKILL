@@ -24,7 +24,6 @@ Model → automated checks and structural review → **design review**: the user
   stl/<item>_coupon_v<x.y>.stl           tolerance / interface coupon, same orientation as the part           when a fit is new
   stl/<item>_outline_check_v<x.y>.stl    when §3.6 or §3.4 (e) applies
   stl/view_only/<item>_assembly_v<x.y>.stl  assembled view — for looking, not for printing
-  stl/EXPORT_LOG.txt                     exporter version, date, parameter set, check result and HARDWARE per STL, coupon steps
   img/<item>_<variant>_sheet.png         captioned overview = README picture                                  required
   img/<item>_<variant>_front/_top/_side/_iso.png   _context.png (installed)   _exploded.png   _section.png
                                          (context, exploded, section: once per set of overrides other than part=)
@@ -32,13 +31,16 @@ Model → automated checks and structural review → **design review**: the user
   img/<item>_coupon.png                  coupon, top view
   img/<item>_section_<axis><mm>.png      section drawings of the load-bearing zone (section_from_stl.py)
   img/<item>_overlay.png                 when a photo or sketch was the source
-  tools/                                 every script of the skill's scripts/ + sweep_report_<date>.txt
+  docs/verification/export/              EXPORT_LOG.txt (exporter version, date, parameter set, check result and HARDWARE per
+                                         STL, coupon steps), <variant>.log, <variant>.check.json, the sweep reports and slicer
+                                         figures — written by the scripts; stl/ holds only what is printed
+  tools/                                 every script of the skill's scripts/
   brief/design_brief.md  design_plan.md
   STATUS.md                              multi-item projects, or when a conversation ends before release
   docs/LESSONS_LEARNED_<item>.md         at release, or when the user asks
 ```
 - STL: binary, millimetres, in the print position (the part sits on Z = 0 as it is printed — nothing to rotate). One item per file; **N identical items → N numbered files** (`variants.txt`: `rib | part="rib" | x10`); several components → one file each **and** the plate with all of them. The README's parts table lists every file with its quantity and a picture. The assembled view never goes into `stl/` itself. Offer a `.3mf` project saved from PrusaSlicer when the user slices there (the fast exporter cannot write 3MF).
-- `export.sh` reproduces every STL, the copies, the coupon, the checks, the renders and the Customizer file, and writes `stl/EXPORT_LOG.txt`.
+- `export.sh` reproduces every STL, the copies, the coupon, the checks, the renders and the Customizer file, and writes its log, the OpenSCAD output and the check files to `docs/verification/export/`.
 - **Licence text appears once**: the `@license` line of the Customizer file header (§7.7) — MIT for a new MSF design, the source's licence for an adapted one. No licence file, no licence lines anywhere else, no certification marks or badges (internal documents). No personal data anywhere (§1.5); the request is identified by request number and department.
 - **Attribution for verification and accountability**: the README (and the DATASHEET) state that the design was made by Claude with the msf-3dp-design skill, its version, and the link https://github.com/MSF3Dprinting/MSF-3DP-DESIGN-SKILL — the exact wording is in the templates.
 - **Hardware**: every fastener and other material is listed with quantity; kit hardware by its kit name (e.g. "2 × bolt M6 × 40 DIN 912 from the kit"); anything else exactly, with two local alternatives and where it can be taken from (§5.4.2).

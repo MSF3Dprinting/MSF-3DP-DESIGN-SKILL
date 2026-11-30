@@ -21,8 +21,13 @@ Checks (T25)
              Free text (the text on a keychain, a label) stays a text box.
   vectors    no vector parameters (the Customizer shows spin boxes): one slider per value, the vector is built
              in the derived values.
+  labels     no comma inside a menu label: OpenSCAD splits the menu at every comma, so  [key:Key, top drop]
+             gives a bogus option "top drop". Every option is value:label, or none is.
   parts      a `part` menu with two or more components also offers  all  (all parts on one print plate) and
-             assembly  (the assembled view).
+             assembly  (the assembled view). A coupon next to a single part is not a second component.
+  literals   working file: the parameter block, [Hidden] included, holds one literal assignment per line
+             (computed and $preview-dependent values go to the derived values) — flatten_scad.py refuses
+             anything else, so the lint says it while you edit.
   2021.01    the file opens in OpenSCAD 2021.01 (the language level of every delivered .scad, §6.1): the fast
              2025.07 engine accepts newer syntax silently, so the native binary parses the file (echo export).
 The widgets are read from OpenSCAD's own parameter export (openscad-fast --export-format param), so the
@@ -99,6 +104,41 @@ def param_lines(lines):
     return res
 
 
+RANGE_SPEC = re.compile(r'^\[\s*-?[\d.]+\s*(:\s*-?[\d.]+\s*){1,2}\]$')
+
+
+def block_literal_problems(lines):
+    """(line number, message) for every parameter-block line that flatten_scad.py would refuse: two assignments
+    on one line, or a value that is not a literal ([Hidden] included; `$` variables are exempt)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from flatten_scad import is_literal
+    out, in_comment = [], False
+    for k, ln in enumerate(lines, start=1):
+        if END.match(ln):
+            break
+        st = ln.strip()
+        if in_comment:
+            in_comment = "*/" not in st
+            continue
+        if st.startswith("/*") and not GROUP.match(ln):   # a block comment (the design summary), not a group header
+            in_comment = "*/" not in st
+            continue
+        code = ln.split("//", 1)[0].strip()
+        if not re.match(r'^\$?[A-Za-z_]\w*\s*=(?!=)', code):
+            continue
+        stmts = [x.strip() for x in code.split(";") if x.strip()]
+        if len(stmts) > 1:
+            out.append((k, f"{code!r} — one assignment per line in the parameter block (flatten_scad.py reads one per line)"))
+            continue
+        m = re.match(r'^(\$?[A-Za-z_]\w*)\s*=\s*(.+)$', stmts[0]) if stmts else None
+        if m and not m.group(1).startswith("$") and not is_literal(m.group(2)):
+            hint = ("a $preview-dependent value goes to the derived values (after // ===== Derived values =====)"
+                    if "$preview" in m.group(2) else
+                    "the parameter block holds literals only ([Hidden] too); compute it in the derived values")
+            out.append((k, f"{m.group(1)} = {m.group(2)} — {hint}"))
+    return out
+
+
 def compared_words(src, name):
     words = set(re.findall(rf'\b{name}\s*[!=]=\s*"([^"]*)"', src)) | set(re.findall(rf'"([^"]*)"\s*[!=]=\s*{name}\b', src))
     return sorted(words)
@@ -140,6 +180,17 @@ def main(argv=None):
 
     # help text above, spec alone after the value
     plines = param_lines(lines)
+    for name, (i, spec, text) in plines.items():
+        if spec.startswith("[") and "," in spec and not RANGE_SPEC.match(spec):
+            items = [it.strip() for it in spec[1:-1].split(",") if it.strip()]
+            with_label = [":" in it for it in items]
+            if any(with_label) and not all(with_label):
+                stray = [it for it, w in zip(items, with_label) if not w]
+                fails.append(f"{name} (line {i + 1}): a comma inside a menu label splits the menu — {', '.join(repr(x) for x in stray)} "
+                             "would become an option of its own; write every option as value:label and use ' - ' or '/' inside a label")
+    if not customizer:
+        for k, problem in block_literal_problems(lines):
+            fails.append(f"line {k}: {problem}")
     fixes = []
     for name, (i, spec, text) in plines.items():
         if spec and text:
@@ -190,7 +241,7 @@ def main(argv=None):
                     notes.append(f"{name}: free text box (fine for custom text such as a label; a fixed set of values needs a menu)")
             if name == "part" and p.get("options"):
                 vals = [str(o.get("value")) for o in p["options"]]
-                comps = [v for v in vals if v not in ("all", "assembly")]
+                comps = [v for v in vals if v not in ("all", "assembly") and not v.startswith("coupon")]
                 if len(comps) >= 2:
                     for need, what in (("all", "all parts on one print plate"), ("assembly", "the assembled view")):
                         if need not in vals:

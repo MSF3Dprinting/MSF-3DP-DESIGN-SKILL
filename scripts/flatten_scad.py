@@ -26,9 +26,11 @@ given on the command line replaces the stored one. @license defaults to MIT (new
 design keeps its source's licence (--license). Any @ lines in the working file are dropped with a note.
 Without all five values nothing is written and the exit code is 2.
 
-Rules the working file must follow (they are checked): parameters are literal values (no expressions,
-no references to other variables — the Customizer cannot show those); the parameter block ends at the
-line  // ===== Derived values =====  (or at the first module / function); includes are relative.
+Rules the working file must follow (they are checked, and lint_customizer.py says so while you edit): the
+parameter block, [Hidden] included, holds one assignment per line and literal values only (no expressions,
+no references to other variables, no $preview ? : — the Customizer cannot show those, and the flattened file
+moves the lines; computed and preview-dependent values go to the derived values); the parameter block ends at
+the line  // ===== Derived values =====  (or at the first module / function); includes are relative.
 
 Usage
   python3 flatten_scad.py part.scad --out part_customizer.scad --name "Wall pocket" \
@@ -139,24 +141,36 @@ def flatten(main_path, header, facets):
     while i < len(lines) and not INCLUDE_RE.match(lines[i]) and not GROUP_RE.match(lines[i]) and not ASSIGN_RE.match(lines[i]):
         header_lines.append(lines[i]); i += 1
     # 2. includes (in order) and the parameter block up to the derived-values marker
-    includes, params, rest = [], [], []
+    includes, params, rest, param_no = [], [], [], []
     stage = 'params'
-    for ln in lines[i:]:
+    for no, ln in enumerate(lines[i:], start=i + 1):
         m = INCLUDE_RE.match(ln)
         if m and stage == 'params':
             includes.append((m.group(1), m.group(2))); continue
         if stage == 'params' and (DERIVED_RE.match(ln) or DEF_RE.match(ln)):
             stage = 'rest'
-        (params if stage == 'params' else rest).append(ln)
+        if stage == 'params':
+            params.append(ln); param_no.append(no)
+        else:
+            rest.append(ln)
     # strip old catalogue headers from the header block (they are re-emitted from the arguments)
     keep = [ln for ln in header_lines if not ANY_AT_RE.match(ln)]
     dropped = len(header_lines) - len(keep)
     # 3. check the parameters are literals
     problems = []
-    for ln in params:
+    for no, ln in zip(param_no, params):
         m = ASSIGN_RE.match(ln)
-        if m and not m.group(1).startswith('$') and not is_literal(m.group(2)):
-            problems.append(f"{m.group(1)} = {m.group(2).strip()}  <- not a literal; the Customizer cannot show it")
+        if not m or m.group(1).startswith('$') or is_literal(m.group(2)):
+            continue
+        v = m.group(2).strip()
+        if ';' in v:
+            why = "two assignments on one line — write one assignment per line in the parameter block"
+        elif '$preview' in v:
+            why = "a $preview-dependent value — it goes to the derived values (after // ===== Derived values =====)"
+        else:
+            why = ("not a literal — the parameter block ([Hidden] included) holds literals only; compute it in the "
+                   "derived values (the Customizer cannot show an expression)")
+        problems.append(f"line {no}: {m.group(1)} = {v}  <- {why}")
     # 4. libraries
     lib_values, lib_code = [], []
     seen = set()
