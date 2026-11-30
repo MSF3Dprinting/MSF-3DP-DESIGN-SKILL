@@ -26,20 +26,23 @@ All files are in print position: import, slice, print. No supports. <Brim ears a
 
 ## Print
 - Material: <acceptable materials in order, e.g. PETG preferred; PLA acceptable indoors> · colour: <light colour for clinical items>
-- Settings: works with the printer's default profile (2 perimeters, 15 % infill); recommended 0.2 mm layers, 4 perimeters, 40–60 % infill · print time about <h> on the MK4S
+- Settings: works with the printer's default profile (2 perimeters, 15 % infill); recommended 0.2 mm layers, 4 perimeters, 40–60 % infill · <h> h <min> min and <g> g on the <MK4S> (sliced at the default profile — the numbers in the export log)
 - First print the coupon (≈ <min> min); reply with its code; then print the parts.
 
 ## Install / use
 ![in place](img/<item>_<variant>_context.png) ![assembled](img/<item>_assembly_iso.png)
 1. <step>
 2. <step> (![exploded](img/<item>_<variant>_exploded.png) if there is an assembly)
-3. Position away from patients, cots and walkways; the device must stay easily removable.
+3. Position away from patients, cots and walkways; the device must stay easily removable. <Placement from the tipping check, e.g. "on a flat shelf, back row loaded first — it tips forward at 1 N on an empty front row".>
+4. **Release:** <how each lock opens — what to press or lift, how deep (mm), with what (finger, 3 mm hex key)>.
+
+**Openings:** <each opening and its job — drain at the floor's low point, cable exit, release access, hanging hole>. Nothing else is open.
 
 ## Clean
 Wipe with Surfanios, bleach 1:10 or IPA. Do not autoclave. <Drain hole keeps the floor dry.>
 
 ## Check
-**Before use:** fits without forcing or rattle · holds the load, 10 cycles · no sharp edges · cleaned. **Hold limit:** <in numbers>. **Then, validated by the 3D printing advisor:**
+**Before use:** fits without forcing or rattle · holds the load, 10 cycles · no sharp edges · cleaned. <**Rattle check** where a wrong fit would not show: shake it gently — a click or rattle means the fit is too loose; reprint with the next coupon step.> **Hold limit:** <in numbers>. **Then, validated by the 3D printing advisor:**
 | When | Check | Date | Result | Validated |
 |---|---|---|---|---|
 | Installation day | fit, function, stability, cleaned | | | |

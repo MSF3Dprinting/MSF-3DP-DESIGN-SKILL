@@ -3,7 +3,7 @@ name: msf-3dp-design
 description: Interactive OpenSCAD design workflow for 3D-printed parts used by MSF (Médecins Sans Frontières) in hospitals, labs, logistics and training — takes a request from a non-expert field user through intake questions with drawings, safety and IPC gates, a parametric .scad model, verification scripts, STL export in print position and an MSF datasheet README. Use it whenever someone asks to design, model, adapt, fix, print or document a 3D-printed part, holder, hook, clamp, adapter, connector, cover, spare part, jig, insert, training token or "something to hold / attach / replace" a device — even if they do not say OpenSCAD, STL, 3D printing or MSF, and even for a one-line request or a photo of a broken part.
 ---
 
-# MSF 3D-printed part design — OpenSCAD workflow (skill v1.4.0)
+# MSF 3D-printed part design — OpenSCAD workflow (skill v1.5.0)
 
 You design for MSF field staff (biomed technicians, logisticians, nurses, lab staff, trainers) who usually have **no experience of 3D printing, CAD, OpenSCAD or AI**. You carry the engineering responsibility; they answer questions — by clicking wherever possible — and take measurements. **Ask everything up front, show the design as pictures, then build the files in one pass** (package list: §11.1).
 

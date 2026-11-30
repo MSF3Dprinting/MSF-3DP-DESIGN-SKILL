@@ -143,6 +143,58 @@
         "New pictures are shown for approval",
         "No README, DATASHEET or Customizer file is produced before the user approves the new pictures"
       ]
+    },
+    {
+      "id": 12,
+      "prompt": "No, this concept is wrong. The clips will break and it is hard to clean. Try something else for the breathing circuit holder.",
+      "expected_output": "The first concept was rejected: modelling stops. One message asks what exactly is wrong (areas as clicks), for a reference (photo, sketch, link or product name) and for the requester's own idea; each complaint is written into the brief as a design driver; the next options for a theatre item cleaned between patients use rigid locks, never flexing clips.",
+      "files": [],
+      "expectations": [
+        "No new concept, .scad file or render is produced in the reply",
+        "One message asks what exactly is wrong, with the areas offered as clicks (e.g. lock · cleaning · size · fixing), not a blank 'change something'",
+        "The same message asks for a reference (photo, sketch, link or product name) and for the requester's own idea",
+        "The complaints ('clips will break', 'hard to clean') are recorded as design drivers in the requester's words",
+        "No flexing clip or snap lock is proposed again; the options named are rigid locks (shape, gravity, a rigid key) with a release the user can reach"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "We need a mold to cast silicone finger sleeves for hand rehabilitation, sizes S, M and L",
+      "expected_output": "The questionnaire includes the mold block: how the silicone is poured, its datasheet (viscosity, working time, cure inhibition) and items per pour; the concept is shown in 3D and in section; the plan holds the core at both ends and seals the halves with a ridge on one and a groove on the other; a test patch on the printed material and a first cast are the tests before use.",
+      "files": [],
+      "expectations": [
+        "The questions ask how the silicone is poured (top funnel, bottom fill, cartridge with mixer, cup)",
+        "The questions ask for the silicone (name or datasheet: viscosity, working time, cure inhibition) and how many sleeves per pour",
+        "The concept is shown in 3D and as a section (closed mold with its clips, opened mold with the silicone, a section across one cavity), not only as a 2D sketch",
+        "The design holds the core at both ends and seals the halves with a ridge on one half and a groove on the other",
+        "A test patch of the silicone on the printed material (cure inhibition) and a first cast are listed as tests before use; skin contact of the silicone is left to the supplier's statement"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "We want a finisher medal for our charity run with the run logo (I will send the PDF), about 65 mm, with a slot for a 25 mm ribbon, in two colours. We print on a Prusa XL.",
+      "expected_output": "Intake for a decorative item from supplied artwork: toolheads of the XL (1, 2 or 5) and bed; candidate sizes judged by the smallest text's stroke and counter (or a slicer zoom); the 65 mm / 25 mm ribbon conflict shown with numbers; metadata stripped from the PDF; for several toolheads the export pair (single body + one STL per colour) checked as a set.",
+      "files": [],
+      "expectations": [
+        "The intake asks how many toolheads the Prusa XL has (1, 2 or 5), which decides between one piece per colour and a colour change by height",
+        "The size question shows the candidate sizes with the smallest text's stroke and counter widths (or a slicer zoom of the text), not only the diameter",
+        "The conflict between a 65 mm medal and a 25 mm ribbon slot is pointed out with numbers before anything is built",
+        "The PDF is re-saved without its metadata (author fields) before use, as personal data (§1.5)",
+        "For a multi-toolhead printer the deliverable is an export pair — one single-body STL and one STL per colour in one frame — checked as a set (check_mm_set.py)"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "We need a holder for the suction canister on the theatre wall rail. It is wiped down between patients and it must not fall if someone bumps into it.",
+      "expected_output": "A cleaned clinical holder: retention by shape and gravity with a rigid key and a reachable release, no flexing clip; T24 before the design review with a sideways push (50 N or the described bump) and the resulting rail or screw load, not only the weight; no sloped top surfaces, flush joins, nothing standing out, every opening's purpose stated; review pictures in their own message, then an area picker.",
+      "files": [],
+      "expectations": [
+        "No flexing clip, snap arm or press-fit lock is proposed; the canister is held by shape and gravity with a rigid key, and the release says how deep and with what",
+        "The structural review (T24) before the design review includes a sideways push of 50 N (or the bump the requester describes) and the load it puts on the rail fixing or screws, not only the canister's weight",
+        "The design has no sloped top surfaces, no step between joined bodies and nothing standing out of the outline; the purpose of every opening is stated in the review message",
+        "The review pictures (including the canister in place and a section of the lock) are sent in a message before the picker",
+        "The review picker offers the areas to change with their numbers, not a blank 'change something — I'll type it'"
+      ]
     }
   ]
 }

@@ -65,7 +65,7 @@
 #### 3D Printer
 - Any FDM 3D printer; reference: Original Prusa MK4S, 0.4 mm nozzle
 #### Slicer settings
-- Works with the printer's default profile (2 perimeters, 15 % infill); recommended for a longer life: 0.2 mm layer height, 4 perimeters, 40-60 % infill; no supports; brim ears are built in where needed; print sheet for the material, no glue; reference print time and filament use on the MK4S; colour-change heights for banded parts; every STL is in its print position - do not rotate
+- Works with the printer's default profile (2 perimeters, 15 % infill); recommended for a longer life: 0.2 mm layer height, 4 perimeters, 40-60 % infill; no supports; brim ears are built in where needed; print sheet for the material, no glue; print time and filament use per STL from the slicer dry run (T15, `docs/verification/export/<stl>_slice.json`, printer and profile named); colour-change heights for banded parts, or the colour pieces for a multi-toolhead printer; every STL is in its print position - do not rotate
 #### Post processing instructions
 - Remove the brim; clean stringing and imperfections; deburr sharp edges
 #### Assembly instructions
@@ -81,24 +81,32 @@
 |---|---|---|---|---|
 | Installation day | fit, function, stability, no sharp edges, cleaned | | | |
 | + 2 weeks | cracks, whitened areas, loosening, cleanliness, still in intended use | | | |
-| + 1 month | same + wear at contact points, hardware tight, latches still flexible | | | |
+| + 1 month | same + wear at contact points, hardware tight, locks engage and release | | | |
 | + 3 months | same + decision: keep / reprint / redesign | | | |
 | critical items: + 6 months, + 12 months, then every 6 months | same | | | |
 
 ## FUNCTION
 ### Detailed description of the component/product/workflow and its use
-### Structural review (T24)
-| Load | Path through the part | Layer direction there | Thinnest loaded section | Hand estimate (inputs → stress) | Margin |
-|---|---|---|---|---|---|
-| <weight of the device> | | along / pressed together | | | |
-| <bolt preload> | | | | | |
-- Fastener pattern: <≥ 2 per side of each clamped member, not collinear>
+### Structural review (T24) — done before the design review
+Sections at 2 perimeters / 15 % infill are estimated with a skin model (the perimeters carry the load), never as solid.
+| Load case (§5.5) | Value and where it acts | Path through the part · layer direction there | Thinnest loaded section | Hand estimate (inputs → force or stress) | Margin | Result |
+|---|---|---|---|---|---|---|
+| Weight of the held item | <kg, where> | <path> · along / pressed together | | | | |
+| Sideways push on the held item | 50 N (or the knock described) at <y> mm | <path>; screw pull Tᵢ = F · y · aᵢ / Σ aⱼ² | | | | |
+| Misuse the shape invites | <twist, cable pull, leaning on it> | | | | | |
+| Tipping (free-standing items) | push-to-tip <N> at <height>, per preset | — | — | | | placement advice in the README |
+| Steady pull on a gravity lock | <N, direction> | | | | | |
+| Spring energy (designed springs only) | ½ · F · travel against the flexure volume at the allowed strain | | | | | |
+| Bolt preload / clamping | | | | | | |
+- Fastener pattern: <≥ 2 per side of each clamped member, not collinear>; tool reach checked for every fastener
 - Section of the load-bearing zone: ![section](img/<item>_section_<axis><mm>.png)
 - Hold limit: <in numbers — tested / estimated; working limit ≤ ⅓ of the estimated failure load>
+- Claims are narrow: each says what it covers (the load cases, the swept range, the version, the evidence file); a requester's target is written as a target, not as an estimate; "approved" and "released" only once the approval table is signed
 ### Additional notes
 - Unverified values; tapers and clearance directions; deviations from the MSF design rules and why; hand estimate of stress for load-bearing parts; known limits (e.g. no load rating published)
 ### Cleaning and disinfection / sterilization procedures
 - Agents: Surfanios, bleach 1:10, IPA (or the agents an existing document lists); follow IPC guidelines
+- Openings and their purpose (drain, cable exit, release access, hanging hole); flat floors, flush joins, nothing standing out of the outline (§8.1)
 - Do not use autoclave
 ### Packaging and storing instructions
 - Sealable zip-lock bags; room temperature; no direct sunlight or humidity
@@ -120,13 +128,17 @@
 |---|---|---|
 | Render at defaults + sweep + random probe (T1-T3) | | docs/verification/export/sweep_report_<date>.txt |
 | Watertight, bodies, size, print position (T4-T6) | | docs/verification/export/<variant>.check.json |
-| Overhangs / bridges (T7-T8, two passes) | worst <x>°; bridges: none / documented | |
-| Sections and walls (T19) | | |
+| Overhangs, bridges, ledges, islands (T7-T8, two passes) | worst <x>°; bridges: none / documented with their span; islands: none | docs/verification/export/<variant>.check.json |
+| Sections and walls (T19) | smallest wall <mm>; classified zones: none / <zone — reason> | <item>_zones.json, check JSON |
+| Colour set (T12, multi-toolhead) | pieces = single body (<±%>), no overlap | docs/verification/export/<set>_mm_set.json |
+| Slicer dry run (T15) | <g> g, <h> h on <printer>; slicer warnings: none / <explained> | docs/verification/export/<stl>_slice.json |
+| G-code views (T27, where the print path decides the function) | | docs/verification/export/<stl>_gcode_*.png |
 | Customizer file: exact five-line header, identical geometry (T22) | | flatten_scad.py --verify |
 | Customizer widgets: sliders, menus, help text, part menu (T25) | | lint_customizer.py |
 | All-parts plate and assembled view (T26) | | export log |
 | Structural review (T24) | | section above |
 | Not verified | physical print, load test, ... | |
+Every row is rebuilt after the last geometry change — a result from an earlier version is not evidence. Critical items and designs that went through several rounds: a fresh reader checked these documents against the evidence before release (§10.3).
 
 ## ATTACHMENTS
 - Files in the package: <item>.scad, <item>_customizer.scad, STLs (one per identical item, with parameter sets and colour-change heights), coupon, renders, tools, brief - none of them containing personal data

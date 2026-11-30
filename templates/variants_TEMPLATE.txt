@@ -7,3 +7,14 @@ plate     | part="all"
 assembly  | part="assembly"
 holder_m3 | part="holder" mount="m3"
 # identical copies of one part, e.g. ten ribs of another item:   rib | part="rib" | x10
+# Check settings per variant come from the model, one echo per part (see tools/export.sh), e.g.
+#   echo("CHECK expect_bodies=2 max_size=250")                  plate (print_plate() writes it)
+#   echo("CHECK view_only expect_bodies=2")                     assembled view
+#   echo("CHECK sections=5,20 min_wall=1.2 allow_bridges")      own section heights, a designed thin feature, documented bridges
+#   echo("CHECK expect_voids=1 printer=XL")                     a designed sealed slit; the build volume of the brief's printer
+#   echo("CHECK mm_set=medal") / echo("CHECK mm_whole=medal")   one colour piece of a multi-toolhead set / its single body
+# a colour set exports one line per colour plus the single body, all in one frame, e.g.
+#   medal       | part="whole"
+#   medal_red   | part="red"
+#   medal_white | part="white"
+# Thin walls that are meant (debossed text, a slit) go in <item>_zones.json next to the .scad (T19 classified zones).
