@@ -19,6 +19,11 @@
 #   echo("CHECK expect_bodies=2 max_size=250")                print plate (print_plate() in helpers.scad writes it)
 #   echo("CHECK view_only expect_bodies=2")                   assembled view: watertight and bodies only
 #   echo("CHECK sections=5,20 min_wall=1.2 allow_bridges")    section heights (or sections=none), wall minimum, bridges
+#   echo("CHECK expect_voids=1 printer=XL")                    designed sealed slits; the build volume of the named printer
+#   echo("CHECK mm_set=medal") / echo("CHECK mm_whole=medal")  one colour piece of a multi-material set / its single body:
+#                                                              the pieces are checked as a set against the body (check_mm_set.py)
+# Classified exception zones for the section check (T19): <item>_zones.json next to the .scad, if present (check_stl.py --zones).
+# Every print STL is also sliced (slicer_dry_run.py: grams, hours, slicer warnings — T15) when prusa-slicer is installed.
 # Every STL is cleaned of zero-area specks (stl_clean.py, logged) before the checks, and every print STL gets a
 # second overhang pass with --min-area 0.02 (small ledges and thin sheets). A warning that means a broken render
 # (an unknown variable, module or function, an undefined operation, a wrong argument name, a 2-manifold or CGAL
@@ -28,6 +33,7 @@
 # the header values: CZ_NAME="..." CZ_DESCRIPTION="..." CZ_CATEGORY="..." CZ_CREDIT="..." [CZ_LICENSE=MIT].
 # Environment:   OPENSCAD=/path/to/openscad   SECTIONS=auto (default) | 5,20 | "" (none)   ALLOW_BRIDGES=1
 #                ONLY=holder,coupon   only these variants (`coupon` and `customizer` are names too), e.g. ONLY=coupon
+#                PRINTER=XL   the printer named in the brief (size limits and the slicer)   NO_SLICE=1   skip the slicer
 #                NO_RENDERS=1   NO_CUSTOMIZER=1   COUPON=test_coupon.scad   COUPON_D='preset="rusty" nominal=25'
 #                VERIFY_DIR=docs/verification/export   where the logs go (default; relative to the .scad's folder)
 #
@@ -74,6 +80,9 @@ FAIL=0
 EXPECTED=()      # every STL this run must leave behind
 SEEN=","         # variant names met in this run (for ONLY)
 declare -A CTX_DONE   # context scenes already rendered, keyed by the -D overrides other than part=
+declare -A MM_PIECES MM_WHOLE   # multi-material sets: the colour pieces and the single body of each set
+ZONES_FILE="${ZONES:-$DIR/${ITEM}_zones.json}"; [ -f "$ZONES_FILE" ] || ZONES_FILE=""
+SLICE=""; [ -z "${NO_SLICE:-}" ] && command -v prusa-slicer >/dev/null 2>&1 && SLICE=1
 strip() { sed -E 's/^\[OpenSCAD[^]]*\]: //'; }   # tolerate an older wrapper that prefixed every line
 wanted() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0;; esac; return 1; }
 {
@@ -117,6 +126,15 @@ second_pass() {   # second overhang pass on a print STL: facets down to 0.02 mm�
   return $rc
 }
 
+slice_one() {   # T15 on a print STL: grams, hours and the slicer's warnings (slicer_dry_run.py); stl, printer
+  local sl rc=0
+  sl="$(python3 "$HERE/slicer_dry_run.py" "$1" ${2:+--printer "$2"} --out "$VDIR" 2>&1)" || rc=$?
+  echo "$sl" | head -3 | sed 's/^/  /'
+  echo "      slicer: $(echo "$sl" | head -1)" >> "$LOG"
+  [ "$rc" -eq 3 ] && return 0   # SKIP: no preset for that printer in the installed bundle — said in the line above
+  return $rc
+}
+
 export_one() {   # name, defines, copies
   local name="$1" defs="$2" copies="${3:-1}" args=() d bad
   SEEN="$SEEN$name,"
@@ -140,6 +158,7 @@ export_one() {   # name, defines, copies
   fi
   python3 "$HERE/stl_clean.py" "$stl" --quiet | tee -a "$LOG"
   local chk=(python3 "$HERE/check_stl.py" "$stl" --json "$VDIR/${name}.check.json") ce view="" sec="$SECTIONS" br="${ALLOW_BRIDGES:-}" extra=() tok
+  local mmp="" mmw="" pr="${PRINTER:-}"
   ce="$(strip < "$log" | grep -oE 'CHECK( +[a-z_]+(=[^ "]+)?)+' | head -1)"
   for tok in ${ce#CHECK}; do
     case "$tok" in
@@ -149,23 +168,36 @@ export_one() {   # name, defines, copies
       sections=*)      sec="${tok#*=}"; [ "$sec" = none ] && sec="";;
       allow_bridges)   br=1;;
       view_only)       view=1; extra+=(--view-only);;
+      expect_voids=*)  extra+=(--expect-voids "${tok#*=}");;
+      printer=*)       pr="${tok#*=}";;
+      mm_set=*)        mmp="${tok#*=}"; extra+=(--mm-piece);;
+      mm_whole=*)      mmw="${tok#*=}";;
     esac
   done
   [ -n "$br" ] && extra+=(--allow-bridges)
+  [ -n "$pr" ] && extra+=(--printer "$pr")
+  local part; part="$(split_defs "$defs" | sed -n 's/^part=//p' | tr -d '"' | head -1)"   # zones match the variant or its part
+  [ -n "$ZONES_FILE" ] && chk+=(--zones "$ZONES_FILE" --variant "$name${part:+,$part}")
   chk+=(${extra[@]+"${extra[@]}"})
   [ -z "$view" ] && [ -n "$sec" ] && chk+=(--sections "$sec")
   local verdict="ok   "
   if ! "${chk[@]}"; then FAIL=1; verdict="FAIL "; fi
-  if [ -z "$view" ] && ! second_pass "$stl" ${extra[@]+"${extra[@]}"}; then FAIL=1; verdict="FAIL "; fi
+  if [ -z "$view" ] && [ -z "$mmp" ] && ! second_pass "$stl" ${extra[@]+"${extra[@]}"}; then FAIL=1; verdict="FAIL "; fi
+  if [ -n "$SLICE" ] && [ -z "$view" ] && [ -z "$mmp" ]; then   # T15: grams, hours and the slicer's warnings
+    slice_one "$stl" "$pr" || { FAIL=1; verdict="FAIL "; }
+  fi
   if [ -n "$view" ]; then   # assembled view: never in the print set
     mkdir -p "$DIR/stl/view_only"; mv "$stl" "$DIR/stl/view_only/"; stl="$DIR/stl/view_only/$(basename "$stl")"
     EXPECTED+=("$stl"); echo "$verdict $name  view only, not for printing: stl/view_only/$(basename "$stl")  [$defs]" >> "$LOG"
   elif [ "$copies" -gt 1 ] 2>/dev/null; then   # N identical items: one numbered STL per item, so the user just imports them all
     local k; for k in $(seq 1 "$copies"); do cp "$stl" "$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl"; EXPECTED+=("$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl"); done
     rm -f "$stl"; echo "$verdict $name  $copies copies: ${ITEM}_${name}_1..${copies}_v${VERSION}.stl  [$defs]" | tee -a "$LOG"
+    stl="$DIR/stl/${ITEM}_${name}_1_v${VERSION}.stl"
   else
     EXPECTED+=("$stl"); echo "$verdict $name  $(basename "$stl")  [$defs]" >> "$LOG"
   fi
+  [ -n "$mmp" ] && MM_PIECES[$mmp]="${MM_PIECES[$mmp]:-} $stl"   # checked as a set once every variant is exported
+  [ -n "$mmw" ] && MM_WHOLE[$mmw]="$stl"
   if [ -z "${NO_RENDERS:-}" ]; then
     local rv=(python3 "$HERE/render_views.py" "$SCAD" --out "$DIR/img" --name "${ITEM}_${name}" --openscad "$NATIVE_OPENSCAD")
     for d in ${args[@]+"${args[@]}"}; do [ "$d" != "-D" ] && rv+=(-D "$d"); done
@@ -212,6 +244,7 @@ if [ -n "${COUPON:-}" ] && wanted coupon; then
       strip < "$CLOG" | grep "^ECHO" | sed 's/^ECHO: //' | tee -a "$LOG"
       python3 "$HERE/check_stl.py" "$CSTL" --quiet || { FAIL=1; echo "FAIL check coupon" >> "$LOG"; }
       second_pass "$CSTL" || FAIL=1
+      [ -n "$SLICE" ] && { slice_one "$CSTL" "${PRINTER:-}" || FAIL=1; }
       if [ -z "${NO_RENDERS:-}" ]; then
         RV=(python3 "$HERE/render_views.py" "$CP" --out "$DIR/img" --name "${ITEM}_coupon" --views top --no-sheet --openscad "$NATIVE_OPENSCAD")
         for d in ${CARGS[@]+"${CARGS[@]}"}; do [ "$d" != "-D" ] && RV+=(-D "$d"); done
@@ -238,6 +271,16 @@ if [ -z "${NO_CUSTOMIZER:-}" ] && wanted customizer; then
     FAIL=1; echo "FAIL customizer $(basename "$CZ") — see the messages above (no Customizer file ships without its header)" | tee -a "$LOG"
   fi
 fi
+
+for set in "${!MM_PIECES[@]}"; do   # each multi-material set against its single body
+  echo "--- colour set $set"
+  MMW=(); [ -n "${MM_WHOLE[$set]:-}" ] && MMW=(--whole "${MM_WHOLE[$set]}")
+  if python3 "$HERE/check_mm_set.py" ${MM_PIECES[$set]} ${MMW[@]+"${MMW[@]}"} --json "$VDIR/${set}_mm_set.json"; then
+    echo "ok    colour set $set: pieces match the single body" >> "$LOG"
+  else
+    FAIL=1; echo "FAIL colour set $set — see check_mm_set.py above" | tee -a "$LOG"
+  fi
+done
 
 if [ -n "$ONLY" ]; then   # a name in ONLY that matched nothing is a typo, not a successful export
   for n in ${ONLY//,/ }; do

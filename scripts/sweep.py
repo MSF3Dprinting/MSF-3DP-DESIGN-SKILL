@@ -34,7 +34,8 @@ A model announces what its STL is, and the check settings for it, with one echo 
 check_stl.py (the per-variant tokens win over --sections and --allow-bridges):
   echo("CHECK expect_bodies=2")                           an all-parts print plate
   echo("CHECK view_only expect_bodies=2")                 an assembled view (not for printing)
-  echo("CHECK sections=5,20 min_wall=1.2 allow_bridges max_size=250")
+  echo("CHECK sections=5,20 min_wall=1.2 allow_bridges max_size=250 expect_voids=1 printer=XL")
+  echo("CHECK mm_set=medal")                         one colour piece of a multi-material set (mesh and size only)
 
 Usage
   python3 sweep.py part.scad                       # auto cases from the Customizer
@@ -253,6 +254,12 @@ def check_args_from(out):
                 ca["min_wall"] = float(val)
             elif key == "allow_bridges":
                 ca["allow_bridges"] = True
+            elif key == "expect_voids":
+                ca["expect_voids"] = int(float(val))
+            elif key == "printer":
+                ca["printer"] = val
+            elif key == "mm_set":
+                ca["mm_piece"] = True
         except ValueError:
             pass
     return ca
@@ -395,6 +402,8 @@ def main(argv=None):
                     help="with --check: sections and walls on every K-th PASS case only, the mesh checks on all (default 1)")
     ap.add_argument("--sections", default="", help="passed to check_stl.py (numbers, NN%%, top-D or auto)")
     ap.add_argument("--allow-bridges", action="store_true")
+    ap.add_argument("--zones", default=None, help="classified exception zones for the section check (check_stl.py --zones); "
+                                                  "a zone's variant is matched against the case's part value")
     ap.add_argument("--report", default="", help="write the text report here, line by line")
     ap.add_argument("--resume", action="store_true", help="skip the cases already recorded in --report and append")
     a = ap.parse_args(argv)
@@ -488,7 +497,10 @@ def main(argv=None):
                 nspeck, _ = clean(r["stl"])
                 if nspeck:
                     r["reason"] = (r["reason"] + "; " if r["reason"] else "") + f"{nspeck} speck(s) removed by stl_clean"
-                kw = {"sections": a.sections, "allow_bridges": a.allow_bridges}
+                kw = {"sections": a.sections, "allow_bridges": a.allow_bridges, "zones": a.zones}
+                part = next((d.split("=", 1)[1].strip('"') for d in r["D"] if d.startswith("part=")),
+                            (params.get("part") or {}).get("default", "").strip('"') or None)
+                kw["variant"] = part   # zones written for a part value apply to every case that exports that part
                 kw.update(r.get("check_args", {}))
                 n_pass += 1
                 if a.check_every > 1 and (n_pass - 1) % a.check_every:

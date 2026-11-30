@@ -7,10 +7,13 @@
 #           T19; matplotlib: section drawings)
 # The snapshot host files.openscad.org is usually unreachable (403); pass --snapshot URL to try one.
 # Safe to run again: installed parts are skipped, the readiness test always runs.
-# Usage:  bash scripts/install_openscad.sh [--snapshot https://files.openscad.org/snapshots/OpenSCAD-<date>-x86_64.AppImage]
+#   --with-slicer: PrusaSlicer from apt (2.7 on Ubuntu 24.04, ~130 MB) for slicer_dry_run.py — T15 grams and hours, T27 G-code views
+# Usage:  bash scripts/install_openscad.sh [--with-slicer] [--snapshot https://files.openscad.org/snapshots/OpenSCAD-<date>-x86_64.AppImage]
 set -u
-SNAP=""
-[ "${1:-}" = "--snapshot" ] && SNAP="${2:-}"
+SNAP=""; SLICER=""
+while [ $# -gt 0 ]; do
+  case "$1" in --snapshot) SNAP="${2:-}"; shift;; --with-slicer) SLICER=1;; esac; shift
+done
 SUDO=""; command -v sudo >/dev/null 2>&1 && [ "$(id -u)" != "0" ] && SUDO="sudo"
 export DEBIAN_FRONTEND=noninteractive
 
@@ -36,7 +39,7 @@ fi
 
 # 4. python tooling for the checks (shapely + rtree + networkx for sections, scipy for the footprint), installed for
 #    the python3 that runs the scripts: a plain `pip` can belong to another Python in the same image
-PY_PKGS="trimesh numpy scipy shapely rtree networkx pillow matplotlib"
+PY_PKGS="trimesh numpy scipy shapely rtree networkx pillow matplotlib manifold3d"   # manifold3d: exact booleans for check_mm_set.py
 PIP="python3 -m pip"; $PIP --version >/dev/null 2>&1 || PIP="pip"
 pipi() { timeout 300 $PIP install -q "$@" --break-system-packages 2>/dev/null \
            || timeout 300 $PIP install -q "$@" 2>&1 | tail -1; }   # older pip has no --break-system-packages
@@ -70,6 +73,11 @@ else
   echo "node not found — openscad-fast (Manifold) unavailable; native 2021.01 will be used"
 fi
 
+if [ -n "$SLICER" ] && ! command -v prusa-slicer >/dev/null 2>&1; then
+  timeout 900 bash -c "$SUDO apt-get install -y -qq --no-install-recommends prusa-slicer || { $SUDO apt-get update -qq && $SUDO apt-get install -y -qq --no-install-recommends prusa-slicer; }" >/dev/null 2>&1 \
+    || echo "prusa-slicer install failed — slicer_dry_run.py (T15, T27) unavailable"
+fi
+command -v prusa-slicer >/dev/null 2>&1 && echo "slicer: $(prusa-slicer --help 2>&1 | head -1 | cut -d' ' -f1) — slicer_dry_run.py ready"
 echo "openscad: $(openscad --version 2>&1 | head -1)"
 python3 -c "import trimesh, shapely, scipy, rtree, networkx, PIL, matplotlib; print('python tooling ok')" 2>&1 | tail -1
 echo "STL export: openscad-fast (Manifold, seconds)  ·  PNG views: native openscad via render_views.py (xvfb-run)"

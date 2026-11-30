@@ -92,6 +92,9 @@ Shell and tool facts:
 
 ### 6.6 Slicer
 PrusaSlicer 2.9.x is the MSF reference (kit). Give the settings in the README (§5.5). The user confirms orientation, "no supports", print time and filament use in the slicer before printing.
+- **In the sandbox** `bash tools/install_openscad.sh --with-slicer` installs PrusaSlicer from apt (2.7.2 on Ubuntu 24.04, with Prusa's vendor profiles), and `slicer_dry_run.py` slices every print STL with the profile of the printer in the brief and the MSF defaults: 0.2 mm layers, 2 perimeters, 15 % infill, PETG, no supports, no brim (T15). export.sh runs it on each print STL and the coupon; the grams and hours quoted anywhere come from this run.
+- **Printers.** `--printer MK4S` (default), MK4, MK3S, MINI, XL, XL2, XL5. The 2.7 bundle has no MK4S profile: it is estimated with the MK4 Input Shaper profile (same bed, similar speeds; said in the output). A printer the bundle does not know (CORE One in 2.7) is skipped with a message: name a bundle printer with `--print` and `--filament` (`--list-printers`), or slice by hand. The size check (T5) knows every one of these printers either way.
+- **What it shows.** `--fit N` counts the copies that fit one plate — the 2.7 command line has no arrange, so the copies are laid out by the slicer and checked against the bed in the G‑code; `--layer-view Z` and `--top-view Z` draw the extrusion paths (T27). Slicer warnings (supports needed, an object outside the bed, an empty layer) are listed and must be explained. G‑code never ships in the package (`--keep-gcode` writes it elsewhere for a printer at hand).
 
 
 ## 7. OpenSCAD conventions

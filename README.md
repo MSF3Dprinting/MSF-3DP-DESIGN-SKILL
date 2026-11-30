@@ -7,7 +7,7 @@ A Claude skill (SKILL.md + references, scripts, scad library, templates) that tu
 ## Install
 - **claude.ai:** Settings → Capabilities → Skills → upload the archive as it is (SKILL.md sits in its top-level folder). Team / Enterprise owners can share it with the organisation from Organization settings → Plugins & skills. Then paste `docs/PROJECT_INSTRUCTIONS.md` into the Project's instructions so the priorities and hard rules are always on — an upload cannot do that step.
 - **Claude Code:** copy the folder to `.claude/skills/msf-3dp-design/` in the design repository (shared with everyone who clones it) or to `~/.claude/skills/msf-3dp-design/` for yourself — the folder name must stay `msf-3dp-design`; or distribute it as a plugin. Put the text of `docs/PROJECT_INSTRUCTIONS.md` into the repository's `CLAUDE.md` so the hard rules are always on.
-- **Any sandbox:** `bash scripts/install_openscad.sh` sets up native OpenSCAD 2021.01 (PNG views only), `openscad-fast` (OpenSCAD 2025.07 with the Manifold engine — every geometry export, 4–28× faster) with fonts, and the Python tooling; it ends with a readiness test.
+- **Any sandbox:** `bash scripts/install_openscad.sh` sets up native OpenSCAD 2021.01 (PNG views only), `openscad-fast` (OpenSCAD 2025.07 with the Manifold engine — every geometry export, 4–28× faster) with fonts, and the Python tooling; it ends with a readiness test. Add `--with-slicer` for PrusaSlicer, so every export also reports grams, hours and the slicer's warnings (`slicer_dry_run.py`).
 
 ## Layout
 ```
@@ -16,7 +16,8 @@ references/              rules read on demand — scope gate (§4), design rules
                          OpenSCAD and Customizer (§6–7), IPC (§8), compatibility and markings (§9), verification (§10),
                          deliverables and order of work (§11–12), readiness levels, lessons (§13), glossary, sources
 scripts/                 universal tools: install_openscad.sh; openscad-fast + openscad_manifold.mjs (Manifold exporter); export.sh;
-                         check_stl.py, sweep.py, stl_clean.py, compare_meshes.py; render_views.py, section_from_stl.py, overlay_sketch.py;
+                         check_stl.py, sweep.py, stl_clean.py, compare_meshes.py, check_mm_set.py; slicer_dry_run.py;
+                         render_views.py, section_from_stl.py, overlay_sketch.py;
                          flatten_scad.py (Customizer file with its header), lint_customizer.py; compile_reference.py
 scad/                    common.scad (defaults, MSF kit hardware), helpers.scad (modules, print_plate, kit cutters),
                          test_coupon.scad (universal coupon with presets), context_scene.scad (context renders),
