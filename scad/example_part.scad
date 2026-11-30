@@ -3,7 +3,7 @@
  *                    tabs, holding one handheld device, plus a removable perforated floor insert that keeps the
  *                    device out of spilled fluid and lifts out for cleaning. A worked example of the file
  *                    conventions of the msf-3dp-design skill; not an MSF product.
- * Version:           1.4 2026-09-27   Designer: Claude, msf-3dp-design skill v1.4.0
+ * Version:           1.5 2026-11-30   Designer: Claude, msf-3dp-design skill v1.5.0
  * Critical part:     no
  * Material:          any on the shelf (PETG or PLA); clinical use -> light colour
  * Environment:       indoor, wiped with Surfanios / bleach / IPA
@@ -14,6 +14,10 @@
  *                    Hand estimate: 10 N on two fasteners; bearing on a tab 5 N / (4.7 mm x 4 mm) = 0.3 MPa.
  * Print orientation: holder standing on its floor (Z = 0 = underside of the floor); insert flat; supports: none;
  *                    brim ears optional (ear_d)
+ * Construction:      the holder's whole footprint (pocket, back plate, tabs, inside fillets) is ONE outline lofted
+ *                    into one polyhedron, so the bottom chamfer, the rounded vertical edges and the top chamfer run
+ *                    unbroken round every junction; the pocket rim is rounded by one swept cutter; no 3D hull()
+ *                    or minkowski() (references/openscad-environment.md §6.2)
  * Mating hardware:   menu `mount`: kit M6 or M3 bolts DIN 912 + washers DIN 125A + self-locking nuts DIN 985
  *                    through a board, or two local wall screws with plugs; the HARDWARE echo names the parts
  * Fits used:         loose drop-in for the device and for the insert (0.8 mm per side, common.scad clr_dropin)
@@ -73,7 +77,7 @@ tab_t = 4; // [3:0.5:8]
 hole_z = 20; // [8:1:100]
 
 /* [Printability] */
-// Vertical edge radius at the front corners, mm
+// Vertical edge radius at the front corners, mm (reduced by itself when the side walls are short)
 corner_r = 4; // [2:0.5:8]
 // Drainage hole in the floor, mm (0 = none)
 drain = 6; // [0:1:12]
@@ -101,10 +105,12 @@ tab_we = max(tab_w, seat_d + 2 * fillet_min + 1);     // tab width actually used
 total_w = out_w + 2 * tab_we;
 hole_x = out_w / 2 + tab_we / 2;
 hz = min(max(hole_z, seat_d / 2 + 1), h - seat_d / 2 - 1);   // hole height actually used (kept inside the tab)
-tab_r = max(0.5, min(corner_r, tab_t / 2, (tab_we - hole_d) / 2 - bolt_wall));   // tab-end rounding that keeps bolt_wall round the hole
-ct_wall = top_chamfer(wall_t);
-ct_tab = top_chamfer(min(tab_t, wall_t));   // behind the pocket the plate is only wall_t thick
-cav_r = max(corner_r - wall_t, fillet_min);
+ct = top_chamfer(min(tab_t, wall_t));                 // one top chamfer for the whole outline (thinnest wall rules)
+r_min = max(chamfer_bottom, ct) + 0.5;                // corners stay 0.5 mm rounder than the chamfers (helpers.scad)
+cr = min(corner_r, out_w / 2 - 0.05, out_d - tab_t - fillet_min - 0.1);   // front corners: room on the side walls
+tab_r = max(r_min, min(corner_r, tab_t / 2 - 0.05, (tab_we - hole_d) / 2 - bolt_wall));   // keeps bolt_wall round the hole
+cav_r = max(cr - wall_t, fillet_min);
+mouth_r = min(1, wall_t - ct - 1);                    // rounded pocket rim; at least 1 mm of the wall top stays flat
 ins_w = in_w - 2 * insert_clr;
 ins_d = in_d - 2 * insert_clr;
 ins_r = max(cav_r - insert_clr, 0.5);
@@ -124,8 +130,9 @@ assert(floor_t >= min_base - 0.001, str("floor_t must be at least ", min_base, "
 assert(insert_t >= min_base - 0.001, str("insert_t must be at least ", min_base, " mm"));
 assert(h >= seat_d + 2, "the pocket is too low for the fixing hardware — raise dev_h or pocket_frac");
 assert(drain == 0 || drain + 2 * bolt_wall <= min(in_w, in_d) + 0.001, "drain hole too large for the floor");
-assert(total_w <= max_part[0] && out_d <= max_part[1] && h <= max_part[2], "part exceeds the maximum part size");
+assert(total_w + ear_d <= max_part[0] && out_d + ear_d <= max_part[1] && h <= max_part[2], "part exceeds the maximum part size (brim ears included)");
 if (hz != hole_z) echo(str("NOTE: hole_z ", hole_z, " moved to ", hz, " mm to keep the hardware on the tab"));
+if (cr < corner_r) echo(str("NOTE: corner_r ", corner_r, " reduced to ", cr, " mm — the side walls are too short for it"));
 if (tab_we != tab_w) echo(str("NOTE: tab_w ", tab_w, " widened to ", tab_we, " mm for the washer or screw head"));
 if (kit && bolt_l > 0)
     echo(str("HARDWARE: kit - 2 x bolt M", m, " x ", bolt_l, " DIN 912, 4 x washer DIN 125A M", m,
@@ -137,47 +144,39 @@ if (!kit)
     echo(str("HARDWARE: local - 2 x wall screw ", screw_d, " x ", screw_l, " mm and 2 wall plugs to suit the wall"));
 
 // ===== Part modules =====
-// Concave vertical fillet filling the inside corner at the origin, in the quadrant +X / -Y. Its legs reach
-// chamfer_bottom + 0.1 mm into both walls, so it stays joined to them where their bottom chamfers step back.
-// The circle sits 0.05 mm off both walls: a fillet exactly tangent to a wall leaves zero-area specks in the
-// mesh boolean; 0.05 mm is invisible in print.
-module inside_fillet(r, hh) {
-    e = chamfer_bottom + 0.1;
-    linear_extrude(hh) difference() {
-        translate([-e, -r - 0.05]) square([r + e + 0.05, r + e + 0.05]);
-        translate([r + 0.05, -r - 0.05]) circle(r = r);
-    }
-}
+// The holder's footprint as ONE outline (corners [[x, y], r], counter-clockwise): the pocket's rounded front
+// corners, the inside fillets where the side walls meet the tabs (concave corners, IPC: no sharp inside corner),
+// the rounded tab ends. Lofted once, it has one bottom chamfer, rounded vertical edges and one top chamfer that
+// run round every junction — no pieces chamfered one by one, no faces shared between solids (R7, R14).
+function holder_outline() = [
+    [[-out_w / 2, -out_d / 2], cr], [[out_w / 2, -out_d / 2], cr],
+    [[out_w / 2, back_y - tab_t], fillet_min], [[total_w / 2, back_y - tab_t], tab_r],
+    [[total_w / 2, back_y], tab_r], [[-total_w / 2, back_y], tab_r],
+    [[-total_w / 2, back_y - tab_t], tab_r], [[-out_w / 2, back_y - tab_t], fillet_min]];
+function cavity_outline() = rect_outline([in_w, in_d], cav_r);
+// Brim ears on the middle of the four outer corner arcs, so each ear overlaps the part whatever its size.
+function ear_points() = let(q = 1 / sqrt(2)) [
+    [-(out_w / 2 - cr) - cr * q, -out_d / 2 + cr - cr * q], [out_w / 2 - cr + cr * q, -out_d / 2 + cr - cr * q],
+    [-(total_w / 2 - tab_r) - tab_r * q, back_y - tab_r + tab_r * q], [total_w / 2 - tab_r + tab_r * q, back_y - tab_r + tab_r * q]];
 
 module holder() {
     difference() {
-        union() {
-            // pocket body: rounded front corners; its square back ends halfway into the back plate, so the two
-            // solids never share a face (boolean hygiene)
-            chamfered_prism(h, chamfer_bottom, ct_wall)
-                rounded_poly([[[-out_w / 2, -out_d / 2], corner_r], [[out_w / 2, -out_d / 2], corner_r],
-                              [[out_w / 2, back_y - tab_t / 2], 0], [[-out_w / 2, back_y - tab_t / 2], 0]]);
-            // back plate with the two side tabs, full height: joined to the side walls along their whole height
-            translate([0, back_y - tab_t / 2, 0])
-                chamfered_prism(h, chamfer_bottom, ct_tab) rounded_rect([total_w, tab_t], r = tab_r);
-            // inside fillets where the tabs meet the side walls (IPC: no sharp inside corner)
-            for (sx = [-1, 1]) translate([sx * out_w / 2, back_y - tab_t, 0]) mirror([sx < 0 ? 1 : 0, 0, 0])
-                inside_fillet(fillet_min, h - max(ct_wall, ct_tab));
-        }
-        // pocket (vertical inside edges filleted for cleaning)
-        translate([0, 0, floor_t]) linear_extrude(h) rounded_rect([in_w, in_d], r = cav_r);
+        chamfered_outline(holder_outline(), h, chamfer_bottom, ct);
+        // pocket: vertical inside edges filleted for cleaning; its rim rounded by one swept cutter
+        translate([0, 0, floor_t]) chamfered_outline(cavity_outline(), h + 1 - floor_t, 0, 0);
+        if (mouth_r >= 0.3) edge_round(cavity_outline(), h, mouth_r);
         // drainage hole in the floor
         drain_hole(drain, floor_t);
         // fixing holes through the tabs, along Y, teardrop-compensated (horizontal holes)
         for (sx = [-1, 1]) translate([sx * hole_x, back_y - tab_t / 2, hz]) teardrop_hole(hole_d, tab_t);
     }
-    if (ear_d > 0) brim_ears([[-total_w / 2, back_y], [total_w / 2, back_y], [-out_w / 2, -out_d / 2], [out_w / 2, -out_d / 2]], ear_d);
+    if (ear_d > 0) brim_ears(ear_points(), ear_d);
 }
 
 module floor_insert() {
     m_edge = 3;                                         // solid rim around the openings
     difference() {
-        chamfered_prism(insert_t, chamfer_bottom, top_chamfer(insert_t)) rounded_rect([ins_w, ins_d], r = ins_r);
+        chamfered_outline(rect_outline([ins_w, ins_d], ins_r), insert_t, chamfer_bottom, top_chamfer(insert_t));
         translate([0, 0, -EPS]) linear_extrude(insert_t + 2 * EPS)
             hex_grid(hex_cell, struct_wall, [ins_w - 2 * m_edge, ins_d - 2 * m_edge]);
     }
@@ -192,7 +191,8 @@ module assembled() {
 // ===== Build (print position: Z = 0 is the bed) =====
 if (part == "holder") holder();
 else if (part == "insert") floor_insert();
-else if (part == "all") print_plate([[total_w, out_d], [ins_w, ins_d]], plate_gap) { holder(); floor_insert(); }
+else if (part == "all")   // the holder's footprint includes its brim ears
+    print_plate([[total_w + ear_d, out_d + ear_d], [ins_w, ins_d]], plate_gap) { holder(); floor_insert(); }
 else if (part == "assembly") {
     echo("CHECK view_only expect_bodies=2");
     if ($preview) { color("white") holder(); color("lightgrey") translate([0, 0, floor_t + 0.1]) floor_insert(); }
