@@ -4,8 +4,10 @@
 
 ## 11. Deliverables
 
-### 11.0 Order of work — design review before documentation (owner, Sept 2026)
-Model → automated checks and structural review → **design review**: the user sees pictures, not files — the render sheet, the assembled view (`part="assembly"`) and a section of the load‑bearing zone (`section_from_stl.py`) — and clicks "looks right — make the files" or "change something — I'll type it". Only after that click: the Customizer file, the STLs of the release, README, DATASHEET, zip. A change asked at the review costs a model edit and a new sheet, never a documentation rewrite. Each rejected concept and its reason go into the brief and the DATASHEET version history.
+### 11.0 Order of work — design review before documentation (owner, Sept 2026; picker Nov 2026)
+Model → automated checks, structural review (T24) and the pre-review checklist (§10.3) → **design review**: the user sees pictures, not files — the render sheet, the assembled view (`part="assembly"`) or the context view with the held items and the realistic batch, a section of the load‑bearing zone (`section_from_stl.py`) and a close-up of each point the requester raised — **in one message, and the picker in the next** (a picker hides an image sent just before it). Only after the click: the Customizer file, the STLs of the release, README, DATASHEET, zip. A change asked at the review costs a model edit and a new sheet, never a documentation rewrite. Each rejected concept and its reason go into the brief and the DATASHEET version history.
+- **The review picker** offers *looks right — make the files* and the **areas to change as clicks**, each with its numbers (e.g. fixing · width · pockets, or icons · text · shape · base), plus free text — never "change something — I'll type it" alone: it came back blank four times in 2026, and each blank cost one or two rounds. A blank answer is answered with the area picker again, never with a guess; a detail asked for and not typed is asked once more at the hand-off.
+- **A typed review list** is sorted before anything is changed: a defect → the fix; a question → a plain-text answer (also when it was answered inside a picker before — a repeated question means the answer did not land); a wish → an option with a default; a close-up for each. A change the rules call for is made before the review click, not after it.
 
 ### 11.1 Package (every build)
 ```

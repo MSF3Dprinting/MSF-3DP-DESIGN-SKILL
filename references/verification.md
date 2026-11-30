@@ -58,7 +58,22 @@ All scripts are universal — they read the mesh or the Customizer, never the de
 | `compare_meshes.py` | Proves two exports identical (sorted triangles, 1e‑4 mm), or the same geometry with other triangles (volume, area, bounds, surface distance ≤ 0.001 mm), so earlier checks carry over | `python3 tools/compare_meshes.py old/stl stl` |
 | `test_coupon.scad` (scad/) | Universal tolerance coupon: round / square / rect / slot / D‑shaft openings, a preset menu (tight, sliding, clearance, rusty steel, custom), numbered row + lettered row, debossed or notch labels | `tools/openscad-fast -o stl/part_coupon_v1.0.stl -D 'preset="tight"' -D 'feature="dshaft"' -D nominal=6 -D flat=4 test_coupon.scad` |
 
-### 10.3 Pre‑export checklist
+### 10.3 Checklists
+**Before the design review message — the reasons designs were rejected (2026).** Run it after T24 and before the pictures go out; each item names where the rule lives.
+- [ ] **Concept** — after any earlier rejection, a reference and the requester's own idea were asked for, and each complaint is a design driver in the brief (§1)
+- [ ] **Form** — one continuous body: bottom chamfer, vertical fillets and top chamfer run round every junction; no collage of primitives; large radii on anything handled (§5.1, §6.2)
+- [ ] **Walls and parts** — thicker than the strength minimum, with the reason stated; as few parts as possible; nothing without a job; no threads or non‑printed parts unless allowed (§5.1)
+- [ ] **Cleaning** — no sloped top surfaces, no step between joined bodies, nothing standing out of the outline, no flexing lock on an item cleaned between patients; the purpose of every opening is in the review message (§8.1, §8.3)
+- [ ] **Retention** — a push from the side, a knock, an angled pull and a lift leave the held item in place; the lock has a release the user can reach (§5.5, §8.3)
+- [ ] **Strength** — T24 done with the push, misuse and tipping cases and a skin model; the fastener pattern checked (§5.5)
+- [ ] **Orientation** — every feature checked: no hidden bridge, no island, no feature loaded across the layers, no functional opening reshaped (§5.1)
+- [ ] **Material** — size derived from what it holds; no dead material (§7.2)
+- [ ] **Real use** — the held items and the realistic batch in the pictures (§2.3)
+- [ ] **Customizer** — each size slider moved across its range at non‑round values, every component at the slider ends, the random probe: no error, no fold (T2, T3)
+- [ ] **Numbers** — every number in the message from the model or a slice, worst direction included (§1, §3.3)
+- [ ] **Pictures** — sections and close‑ups drawn from the exported STL, each read once; a close‑up of each point the requester raised; sent in their own message, before the picker (§2.3)
+
+**Before export:**
 - [ ] Not in §4.1; if restricted, every §4.1b condition met and recorded; criticality and advisor flags set
 - [ ] The design review was approved by the user (render sheet, assembled view, load section) before any documentation was written
 - [ ] Every load runs along the layers or presses them together; structural review (T24) written with its hand estimates
