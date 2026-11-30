@@ -80,4 +80,5 @@ fi
 command -v prusa-slicer >/dev/null 2>&1 && echo "slicer: $(prusa-slicer --help 2>&1 | head -1 | cut -d' ' -f1) — slicer_dry_run.py ready"
 echo "openscad: $(openscad --version 2>&1 | head -1)"
 python3 -c "import trimesh, shapely, scipy, rtree, networkx, PIL, matplotlib; print('python tooling ok')" 2>&1 | tail -1
+python3 -c "import manifold3d" 2>/dev/null || echo "manifold3d missing — check_mm_set.py estimates overlaps by sampling (python3 -m pip install manifold3d)"
 echo "STL export: openscad-fast (Manifold, seconds)  ·  PNG views: native openscad via render_views.py (xvfb-run)"

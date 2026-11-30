@@ -77,6 +77,10 @@ def main(argv=None):
         only = sorted(set(f for f in os.listdir(x.a) + os.listdir(x.b) if f.lower().endswith(".stl")) - set(names))
         pairs = [(os.path.join(x.a, n), os.path.join(x.b, n)) for n in names]
     else:
+        missing = [p for p in (x.a, x.b) if not os.path.isfile(p)]
+        if missing:
+            print("FAIL: not found (give two STL files or two folders): " + ", ".join(missing))
+            return 1
         pairs, only = [(x.a, x.b)], []
     ok, retri = True, []
     for pa, pb in pairs:
