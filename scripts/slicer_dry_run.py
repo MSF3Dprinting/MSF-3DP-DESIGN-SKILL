@@ -140,11 +140,11 @@ def footer(gcode):
 def warnings_of(log):
     keep = []
     for line in log.splitlines():
-        if re.match(r"^\s*\d+ =>", line):      # progress lines ("69 => Alert if supports needed") are not warnings
+        if re.match(r"^\s*\d+ =>|Slicing result exported to ", line):      # progress lines ("69 => Alert if supports needed") and the file's name are not warnings
             continue
         low = line.lower()
         if any(w in low for w in ("warning", "error", "low bed adhesion", "empty layer", "outside", "floating",
-                                  "too tall", "supports", "collision")):
+                                  "too tall", "supports", "collision", "extrusions", "overhang", "fragile", "brim")):
             keep.append(line.strip())
     return keep[:12]
 
@@ -322,6 +322,13 @@ def main(argv=None):
             res["log_tail"] = log.strip().splitlines()[-10:]
         else:
             res.update(footer(gcode))
+            import trimesh
+            part, b = sorted(trimesh.load(stl, force="mesh").extents[:2]), bed_box(cfg)
+            bed = sorted((b[2] - b[0], b[3] - b[1]))
+            too_big = part[0] > bed[0] + 0.01 or part[1] > bed[1] + 0.01
+            if too_big:   # the slicer exports it without a word
+                res["warnings"].insert(0, f"outside the bed: the part ({part[1]:.0f} x {part[0]:.0f} mm) is larger than the "
+                                          f"bed of this printer ({bed[1]:g} x {bed[0]:g} mm)")
             print(f"{os.path.basename(a.stl)}: {res.get('grams', '?')} g, {res.get('time', '?')}  "
                   f"({printer} / {print_} / {filament}; {cfg['layer_height']} mm layers, {cfg['perimeters']} perimeters, "
                   f"{cfg['fill_density']} infill)")
@@ -345,7 +352,7 @@ def main(argv=None):
                     else:
                         print(f"  top view: no extrusion at or above Z {a.top_view:g} mm")
             if a.fit > 1:
-                fit = fit_count(stl, ini, tmp, bed_box(cfg), a.fit)
+                fit = 0 if too_big else fit_count(stl, ini, tmp, bed_box(cfg), a.fit)
                 res["fit_per_plate"] = fit
                 print(f"  {fit} cop{'y' if fit == 1 else 'ies'} fit on one plate (arranged by the slicer, tried up to {a.fit})")
         os.makedirs(out_dir, exist_ok=True)

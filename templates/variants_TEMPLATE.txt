@@ -1,6 +1,6 @@
 # variants.txt — one line per exported variant:   <name> | <-D overrides, space separated, strings in double quotes> | [xN = N identical copies -> N numbered STL files]
 # used by tools/export.sh <item.scad> <version> variants.txt [<item>_context.scad]. These lines run as they are against scad/example_part.scad.
-# One line per component (print position), one for all parts on a plate, one for the assembled view (goes to stl/view_only/).
+# One line per component (print position), one for all parts on a plate, one for the assembled view (goes to stl/view_only/). Every name once.
 holder    | part="holder"
 insert    | part="insert"
 plate     | part="all"

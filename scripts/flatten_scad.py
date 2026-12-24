@@ -108,35 +108,50 @@ def is_literal(v):
 
 
 def read(path):
-    return open(path, encoding='utf-8').read().splitlines()
+    return open(path, encoding='utf-8-sig').read().splitlines()   # without the mark that Windows can put at the start
 
 
 def split_library(lines):
-    """Split a library into (value lines, code lines). Group headers become comments; the leading
-    assert() and blank runs are dropped from the value block; modules/functions/other statements go to code."""
+    """Split a library into (value lines, code lines). Group headers become comments; the version
+    check, echo() and blank runs are dropped from the value block, an assert() that checks a setting stays in it;
+    modules/functions/other statements go to code."""
     values, code, pending = [], [], []
     in_block = 0  # inside a module/function body (brace depth)
-    for ln in lines:
+    goes_on = None   # where the next lines of an unfinished statement go (a table, a header over several lines): up to its ";" or "{"
+    # a /* comment */ that shares a line with a statement goes: its lines would be torn apart, and on one line it ends the [Hidden] group
+    lines = re.sub(r'(?ms)^[ \t]*/\*(?:(?!\*/).)*\*/[ \t]*$|"(?:[^"\\]|\\.)*"|//[^\n]*|(/\*.*?\*/)', lambda m: " " if m.group(1) else m.group(), "\n".join(lines)).split("\n")
+    from lint_customizer import code_only
+    text, depth = "", 0
+    for ch in code_only("\n".join(lines)):   # the ";" inside for (a; b; c) ends no statement
+        depth += (ch in "([") - (ch in ")]"); text += " " if ch == ";" and depth > 0 else ch
+    for ln, live in zip(lines, text.split("\n")):   # live: without comments and texts
         s = ln.strip()
-        if in_block > 0:
-            code.append(ln); in_block += ln.count('{') - ln.count('}'); continue
-        if DEF_RE.match(ln):
+        if in_block > 0 or goes_on is not None:
+            (code if goes_on is None else goes_on).append(ln); in_block += live.count('{') - live.count('}')
+            goes_on = None if '{' in live or ';' in live else goes_on
+            continue
+        if DEF_RE.match(live):
             code.extend(pending); pending = []
-            code.append(ln); in_block += ln.count('{') - ln.count('}')
-            if in_block == 0 and s.endswith(';'):
-                pass  # one-line function
+            code.append(ln); in_block += live.count('{') - live.count('}')
+            goes_on = None if '{' in live or ';' in live else code
             continue
         if GROUP_RE.match(ln):
             values.extend(pending); pending = []   # keep the comments that precede a group header in front of it
             values.append(f"// -- {GROUP_RE.match(ln).group(1)} --"); continue
-        if s.startswith('assert(') or s.startswith('echo('):
-            continue  # top-level statements of the library are not needed in the flattened file
-        if ASSIGN_RE.match(ln):
-            values.extend(pending); pending = []; values.append(ln); continue
+        if re.match(r'\s*(assert|echo)\s*\(', live):   # a guard of the settings stays, before the part; the version check and echo() go
+            to = values if re.match(r'\s*assert\s*\((?!\s*version)', live) else []
+            to.append(ln); goes_on = None if ';' in live else to
+            continue
+        if re.match(r'\s*\$?[A-Za-z_]\w*\s*=(?!=)', live):   # an example in a /* comment */ sets nothing
+            values.extend(pending); pending = []; values.append(ln)
+            goes_on = None if ';' in live else values
+            continue
         if s.startswith('//') or s == '':
             pending.append(ln); continue
-        code.append(ln)  # anything else (e.g. a top-level call) goes with the code
-    return values, code
+        code.append(ln)  # anything else goes with the code: a top-level call, the "else {" of a module without braces
+        in_block += live.count('{') - live.count('}')
+        goes_on = None if '{' in live or ';' in live or not live.strip() else code
+    return [v for v in values if not re.match(r'\s*/\*.*\*/\s*$', v)], code   # nor one on a line of its own in a table
 
 
 def split_preview(params):
@@ -153,7 +168,7 @@ def split_preview(params):
 
 def flatten(main_path, header, facets):
     """header: the five values, all present (checked by the caller), and the extra @ lines."""
-    from lint_customizer import code_only
+    from lint_customizer import code_only, set_at_top
     base = os.path.dirname(os.path.abspath(main_path))
     lines = read(main_path)
     code = code_only("\n".join(lines)).split("\n")   # without comments and texts
@@ -209,13 +224,13 @@ def flatten(main_path, header, facets):
         v, c = split_library(read(p))
         if kind == 'include':   # include brings values and modules; use brings modules and functions only
             lib_values += [f"// ---- from {inc} ----"] + v
-        elif any(ASSIGN_RE.match(x) and not x.lstrip().startswith('$') for x in v):   # its modules would miss them in the one file
+        elif set_at_top(code_only("\n".join(v))):   # its modules would miss them in the one file
             problems.append(f"use <{inc}>: the library sets values of its own, which the one file would not have — write include <{inc}>")
         lib_code += [f"// ---- modules from {inc} ({kind}) ----"] + c
     notes = [f"NOTE: {dropped} @ line(s) in {os.path.basename(main_path)} dropped — the header belongs only in the Customizer file"] if dropped else []
-    own = r'^(%s)\s*=\s*(\$preview\s*\?\s*\d+\s*:\s*)?(\d+|facets)\s*;(?!\s*//\s*\[).*$'   # facets and $fn are written below
-    params = [re.sub(own % r'facets|\$fn', r'// (\1 is set below)', ln) for ln in params]
-    rest = [re.sub(own % 'facets', '// (facets is set above)', ln) for ln in rest]
+    own = r'(%s)\s*=\s*(\$preview\s*\?\s*\d+\s*:\s*)?(\d+|facets)\s*;(?!\s*//\s*\[).*$'   # facets and $fn are written below
+    params = [re.sub(r'^\s*' + own % r'facets|\$fn', r'// (\1 is set below)', ln) for ln in params]
+    rest = [re.sub('^' + own % 'facets', '// (facets is set above)', ln) for ln in rest]
     offered, preview = split_preview(params)
     out = [f"// @{k}: {header[k]}" for k in HEADER_KEYS + [k for k in header if k not in HEADER_KEYS]] + ["",
            f"// One-file Customizer version generated by flatten_scad.py on {time.strftime('%Y-%m-%d')} from {os.path.basename(main_path)} — edit the working file, not this one",
@@ -247,7 +262,7 @@ def default_facets(main_path):
     texts = [open(main_path, encoding='utf-8').read()]
     for ln in read(main_path):
         m = INCLUDE_RE.match(ln)
-        if m and os.path.exists(os.path.join(base, m.group(2))):
+        if m and m.group(1) == 'include' and os.path.exists(os.path.join(base, m.group(2))):   # use brings no values
             texts.append(open(os.path.join(base, m.group(2)), encoding='utf-8').read())
     for t in texts:
         m = FN_EXPORT_RE.search(t)

@@ -140,6 +140,21 @@ def set_at_top(code, what=VALUE):
     return found
 
 
+def names_set(files):
+    """Every name that these files, and the files they read with include <> or use <>, set at their top level: the names a -D
+    value reaches. The argument of a module is none of them."""
+    known, todo, seen = set(), list(files), set()
+    while todo:
+        path = os.path.abspath(todo.pop())
+        if path in seen or not os.path.isfile(path):
+            continue
+        seen.add(path)
+        src = open(path, encoding="utf-8", errors="replace").read()
+        known |= set(set_at_top(code_only(src)))
+        todo += [os.path.join(os.path.dirname(path), f) for f in re.findall(r'^\s*(?:include|use)\s*<([^>]+)>', src, re.M)]
+    return known
+
+
 def widget_problem(value, spec):
     """What the site would correct without a word in a setting with a slider or menu, or None."""
     text = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', value)
@@ -355,6 +370,11 @@ def main(argv=None):
     else:
         notes.append("openscad-fast is not installed: widget checks skipped (install_openscad.sh)")
     if params is not None:
+        below = [p.get("name") for p in params if p.get("name") not in plines] if customizer else []
+        if below:
+            fails.append(f"{', '.join(below)}: OpenSCAD and the site offer this, but sweep.py and this check read no setting there: it stands "
+                         "below the first module or function (in the working file, move it up to the other settings), or a /* comment */ on "
+                         "one line ended the [Hidden] group (write that comment with //)")
         for p in params:
             name, t = p.get("name"), p.get("type")
             if name not in plines:

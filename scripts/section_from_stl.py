@@ -49,7 +49,6 @@ def main(argv=None):
 
     axis, val = [(k, getattr(a, k)) for k in ("z", "x", "y") if getattr(a, k) is not None][0]
     normal = {"x": [1, 0, 0], "y": [0, 1, 0], "z": [0, 0, 1]}[axis]
-    origin = [val if axis == "x" else 0, val if axis == "y" else 0, val if axis == "z" else 0]
     view = {"z": (0, 1, "X (mm)", "Y (mm)"), "y": (0, 2, "X (mm)", "Z (mm) — build direction"),
             "x": (1, 2, "Y (mm)", "Z (mm) — build direction")}[axis]
     from shapely.geometry.polygon import orient
@@ -59,11 +58,12 @@ def main(argv=None):
     fig, ax = plt.subplots(figsize=(8, 8), dpi=150)
     thin = None
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from check_stl import wall_thickness
+    from check_stl import clear_plane, wall_thickness
     drawn = 0
     for k, path in enumerate(a.stl):
         mesh = trimesh.load(path, force="mesh")
-        sec = mesh.section(plane_origin=origin, plane_normal=normal)
+        cut = clear_plane(mesh, "xyz".index(axis), val)
+        sec = mesh.section(plane_origin=[cut * n for n in normal], plane_normal=normal)
         if sec is None:
             print(f"no material of {os.path.basename(path)} at {axis} = {val} mm (it spans {np.round(mesh.bounds, 1).tolist()})")
             continue

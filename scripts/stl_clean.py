@@ -22,7 +22,7 @@ def clean(path, min_area=0.01):
     """Remove specks in place. Returns (removed_count, removed_area)."""
     import trimesh
     mesh = trimesh.load(path, force="mesh")
-    parts = mesh.split(only_watertight=False)
+    parts = mesh.split(only_watertight=False, repair=False)   # trimesh would close holes: a broken part would pass
     if len(parts) <= 1:
         return 0, 0.0
     keep = [p for p in parts if p.area >= min_area]

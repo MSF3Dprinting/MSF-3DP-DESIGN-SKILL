@@ -49,8 +49,11 @@ Usage
   python3 sweep.py --merge r1.txt r2.txt --report all.txt       # one report and SUMMARY over chunked runs
 The report is written line by line, so a run that is stopped keeps what it did; --resume continues it.
 Every run starts with a header line that ends in its label (fixed overrides, --per, --random and its seed,
---spec). --merge keeps every case of every chunk (key: file, label and case name; a later report of the same
-label replaces the earlier line of a case) and --resume skips only the cases recorded under the same label.
+--spec, the checks, and a mark of the model's code without its comments). --merge keeps every case of every
+chunk (key: file, label and case name; a later report of the same label replaces the earlier line of a case)
+and --resume skips only the cases recorded under the same label: after a change of the code every case runs
+again. --merge ends with exit code 1 when a report was stopped half-way (INCOMPLETE) or results of an earlier
+state of the code are left (OLD RESULTS).
 Long sweeps: run in the foreground in chunks (--params a,b,c), one report per chunk, then --merge.
 Every PASS STL is cleaned of zero-area specks (stl_clean.py) before check_stl.py runs; the reason column says so.
 
@@ -80,7 +83,7 @@ GROUP = re.compile(r'^\s*/\*(?:(?![\w/])[^\[])*\[([^\]]+)\](?:(?!\*/).)*\*/\s*(?
 END = re.compile(r'^\s*(//\s*=+\s*derived|module\s|function\s)', re.I)
 NUM = r'-?(?:\d+\.?\d*|\.\d+)(?:[eE]-?\d+)?'
 RANGE = re.compile(rf'^\[\s*{NUM}\s*(?::\s*{NUM}\s*){{1,2}}\]$')
-CHECK_RE = re.compile(r'CHECK((?:\s+\w+(?:=[^\s"]+)?)+)')
+CHECK_RE = re.compile(r'^ECHO: (?:\w+ = )?"[ \t]*CHECK\b:?(.*)', re.M)
 # Warnings that mean the case did not test what it says (keep in step with FATAL_RE in export.sh)
 FATAL = re.compile(r"unknown variable|unknown module|unknown function|undefined operation|not specified as parameter|"
                    r"too many unnamed arguments|2-manifold|cgal error|unable to convert|can't open|can't find|couldn't be opened|"
@@ -244,12 +247,10 @@ def random_cases(params, n, seed, only=None, skip=(), p_end=0.25):
 
 
 def check_args_from(out):
-    """Parse `ECHO: "CHECK expect_bodies=2 view_only sections=5,20 min_wall=1.2"` into check_stl arguments."""
-    m = CHECK_RE.search(out)
-    if not m:
-        return {}
+    """Parse every line `ECHO: "CHECK expect_bodies=2 view_only sections=5,20 min_wall=1.2"` into check_stl arguments, as
+    export.sh does: of a setting given twice the first one counts, and a word that is no check setting is refused."""
     ca = {}
-    for tok in m.group(1).split():
+    for tok in reversed(" ".join(CHECK_RE.findall(out)).replace('"', "").split()):
         key, _, val = tok.partition("=")
         try:
             if key == "expect_bodies":
@@ -270,8 +271,10 @@ def check_args_from(out):
                 ca["printer"] = val
             elif key == "mm_set":
                 ca["mm_piece"] = True
+            elif key not in ("mm_whole", "plate"):
+                raise ValueError
         except ValueError:
-            pass
+            ca["odd"] = f"{tok} {ca.get('odd', '')}".strip()
     return ca
 
 
@@ -309,9 +312,12 @@ def run_case(openscad, scad, case, params, fixed, outdir, timeout):
         return dict(base, status="FAIL", reason="broken case: " + fatal[0].strip()[:300], seconds=secs)
     if rc == 0 and os.path.exists(stl) and os.path.getsize(stl) > 84:
         warn = [l for l in lines if l.startswith("WARNING")]
+        ca = check_args_from("\n".join(lines))
+        if "odd" in ca:
+            return dict(base, status="FAIL", reason=f"not a check setting: {ca['odd']} (write echo(\"CHECK name=value name=value\"), "
+                        "no blank inside a setting)", seconds=secs)
         sig = hashlib.sha1(open(stl, "rb").read()).hexdigest()   # before stl_clean touches it
-        return dict(base, status="PASS", reason="; ".join(warn[:3]), stl=stl, seconds=secs,
-                    check_args=check_args_from(out), sig=sig)
+        return dict(base, status="PASS", reason="; ".join(warn[:3]), stl=stl, seconds=secs, check_args=ca, sig=sig)
     err = [l for l in lines if l.startswith(("ERROR", "WARNING")) or "FAILED" in l]
     reason = err[0] if err else ("no geometry: " + next((l for l in lines if "empty" in l.lower()), "no STL written"))
     return dict(base, status="FAIL", reason=reason.strip()[:300], seconds=secs)
@@ -333,14 +339,26 @@ def same_part(stl, ref):
         return False
 
 
+def model_mark(*files):
+    """Short mark of the state of a model: the code of these files and of every file they read, without comments."""
+    h, todo, seen = hashlib.sha1(), [f for f in files if f], set()
+    while todo:
+        f = os.path.abspath(todo.pop())
+        if f not in seen and os.path.isfile(f):
+            seen.add(f)
+            src = open(f, encoding="utf-8", errors="replace").read()
+            h.update(re.sub(r'("(?:[^"\\]|\\.)*")|(?:\s|//[^\n]*|/\*.*?(?:\*/|\Z))+', lambda m: m.group(1) or " ", src, flags=re.S).strip().encode())
+            todo += [os.path.join(os.path.dirname(f), x) for x in re.findall(r"^\s*(?:include|use)\s*<([^>]+)>", src, re.M)]
+    return h.hexdigest()[:10]
+
+
 def read_label(header):
     m = LABEL_RE.search(header)
     return m.group(1) if m else None
 
 
 def done_cases(report, label):
-    """Case lines already recorded under the same label in an earlier (possibly interrupted) report.
-    A report written before labels existed matches any run."""
+    """Case lines already recorded under the same label in an earlier (possibly interrupted) report."""
     names, cur = {}, None
     if report and os.path.exists(report):
         for line in open(report, encoding="utf-8"):
@@ -349,7 +367,7 @@ def done_cases(report, label):
                 cur = read_label(line)
                 continue
             m = RESULT_LINE.match(line)
-            if m and (cur is None or cur == label):
+            if m and cur == label:
                 names[m.group(2).strip()] = line
     return names
 
@@ -374,26 +392,39 @@ def summarize(case_lines):
 
 def merge(reports, out):
     """Combine chunk reports. Key = (file, label, case name): every chunk keeps its cases; within one label a
-    later line of the same case replaces the earlier one (a re-run). One SUMMARY for all."""
-    chunks = {}
+    later line of the same case replaces the earlier one (a re-run). One SUMMARY for all; exit code 1 when a report
+    was stopped before its SUMMARY, or when results of two states of a model are left."""
+    chunks, stopped, states = {}, [], {}
     for r in reports:
-        key = (os.path.basename(r), "?")
+        key, state, last = (os.path.basename(r), "?"), "", ""
         for line in open(r, encoding="utf-8"):
             line = line.rstrip("\n")
+            last = line if line.startswith(("sweep of", "SUMMARY:", "INCOMPLETE", "OLD RESULTS")) else last
             if line.startswith("sweep of"):
                 scad = line[len("sweep of "):].split(" — ")[0]
-                label = read_label(line)
-                key = (scad, label) if label is not None else (scad, "? " + os.path.basename(r))
+                label, _, state = (read_label(line) or "? " + os.path.basename(r)).partition("; model ")
+                key = (scad, label)
                 chunks.setdefault(key, {"heads": [], "cases": {}})["heads"].append(line)
                 continue
             m = RESULT_LINE.match(line)
             if m:
                 chunks.setdefault(key, {"heads": [], "cases": {}})["cases"][m.group(2).strip()] = line
+                states[key + (m.group(2).strip(),)] = state
+        if not last.startswith("SUMMARY:"):
+            stopped.append(r)
     lines, all_cases = [f"merged report of {len(reports)} report(s), {len(chunks)} chunk(s):"], []
     for c in chunks.values():
         lines += c["heads"] + list(c["cases"].values())
         all_cases += list(c["cases"].values())
     summ, rc = summarize(all_cases)
+    if stopped:
+        summ.append(f"INCOMPLETE: stopped before the last case: {', '.join(stopped)} — run that sweep again with --resume, then merge")
+    now = {f: model_mark(f) for f in {k[0] for k in states} if os.path.isfile(f)}   # the models as they are at present
+    old = sorted({k[0] for k, v in states.items() if (v and not v.startswith(now.get(k[0], "")))
+                  or len({s for n, s in states.items() if n[0] == k[0]}) > 1})
+    if old:
+        summ.append(f"OLD RESULTS: {', '.join(old)}, a library or the zones file was changed after or between these sweeps — run them again without --resume, then merge only the new reports")
+    rc = 1 if stopped or old else rc
     text = "\n".join(lines + summ) + "\n"
     if out:
         os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
@@ -426,7 +457,7 @@ def main(argv=None):
     ap.add_argument("--random", type=int, default=0, metavar="N", help="N random multi-parameter cases instead of the auto cases")
     ap.add_argument("--seed", type=int, default=1, help="seed of --random (default 1)")
     ap.add_argument("--openscad", default=None, help="default: openscad-fast (Manifold) if it works, else openscad")
-    ap.add_argument("--out", help="folder for the STL files (default: sweep_out, and in it one folder per --report)")
+    ap.add_argument("--out", help="folder for the STL files (default: in sweep_out, one folder per model and --report)")
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--check", action="store_true", help="run check_stl.py on every PASS case")
     ap.add_argument("--check-every", type=int, default=1, metavar="K",
@@ -444,7 +475,7 @@ def main(argv=None):
         ap.error("give the .scad file (or --merge REPORT ...)")
     if sum(bool(x) for x in (a.spec, a.random, a.per)) > 1:
         ap.error("--spec, --random and --per are separate kinds of run: use one at a time")
-    a.out = a.out or os.path.join("sweep_out", os.path.splitext(os.path.basename(a.report))[0])   # chunks can run side by side
+    a.out = a.out or os.path.join("sweep_out", "_".join(os.path.splitext(os.path.basename(f))[0] for f in (a.scad, a.report) if f))   # side by side
     own_zones = os.path.splitext(a.scad)[0] + "_zones.json"
     if a.zones is None and os.path.exists(own_zones):   # as export.sh does
         a.zones = own_zones
@@ -459,9 +490,9 @@ def main(argv=None):
         return 2
     fixed_names = {f.split("=", 1)[0].strip() for f in a.fixed}
     per = [p.strip() for p in a.per.split(",") if p.strip()]
-    bad_per = [p for p in per if p not in params or params[p]["kind"] not in ("dropdown", "bool")]
+    bad_per = [p for p in per if p not in params or params[p]["kind"] not in ("dropdown", "bool") or p in fixed_names]
     if bad_per:
-        print("REFUSED: --per needs menus or checkboxes of the file:", ", ".join(bad_per))
+        print("REFUSED: --per needs menus or checkboxes of the file that --fixed does not set:", ", ".join(bad_per))
         return 2
     if a.spec:
         spec = json.load(open(a.spec))
@@ -472,7 +503,7 @@ def main(argv=None):
     elif a.random:
         cases = random_cases(params, a.random, a.seed, only, skip=fixed_names)
     else:
-        cases = auto_cases(params, only, max(0, a.interior))
+        cases = [c for c in auto_cases(params, only, max(0, a.interior)) if not fixed_names & set(c["D"])]   # --fixed wins: not swept
         if per:
             cases = per_cases(params, cases, per)
     unknown = sorted(({k for c in cases for k in c["D"]} | fixed_names) - set(params))
@@ -488,6 +519,11 @@ def main(argv=None):
                                   ("per " + ",".join(per)) if per else "",
                                   f"random {a.random} seed {a.seed}" if a.random else "",
                                   ("spec " + os.path.basename(a.spec)) if a.spec else "") if x) or "defaults"
+    if a.random or a.spec:   # the names of these cases say nothing about their values
+        label += "; cases " + hashlib.sha1(json.dumps([[c["name"], c["D"]] for c in cases]).encode()).hexdigest()[:6]
+    label += (f"; check {a.sections or 'mesh only'}" + f" every {a.check_every}" * (a.check_every > 1)
+              + " bridges allowed" * a.allow_bridges) if a.check else "; no check"
+    label += f"; model {model_mark(a.scad)}" + f" zones {model_mark(a.zones)}" * bool(a.zones)   # --resume and --merge take over results of this state of the model only
     previous = done_cases(a.report, label) if a.resume else {}
     rep = None
     if a.report:

@@ -27,8 +27,8 @@ def canonical(path):
     import trimesh
     m = trimesh.load(path, force="mesh", process=False)
     tris = np.round(m.triangles.astype(np.float64), 4)                 # (n, 3, 3)
-    # sort the three vertices inside each triangle, then the triangles
-    tris = np.array([t[np.lexsort(t.T[::-1])] for t in tris])
+    # start each triangle at its lowest vertex (its direction stays: an inside-out part is not the same), then sort them
+    tris = np.array([np.roll(t, -np.lexsort(t.T[::-1])[0], axis=0) for t in tris])
     flat = tris.reshape(len(tris), -1)
     flat = flat[np.lexsort(flat.T[::-1])]
     return m, flat
@@ -77,7 +77,11 @@ def main(argv=None):
     if os.path.isdir(x.a) and os.path.isdir(x.b):
         A, B = ([(re.sub(r"_v\d[^_]*(?=\.stl$)", "", f, flags=re.I), f) for f in sorted(os.listdir(d)) if f.lower().endswith(".stl")]
                 for d in (x.a, x.b))   # (name without its version, name): item_part_v1.0.stl belongs to item_part_v1.1.stl
-        pairs = [(os.path.join(x.a, f), os.path.join(x.b, g)) for k, f in A for m, g in B if k == m]
+        if not A and not B:
+            print("FAIL: no STL file in these two folders (give the stl/ folders)")
+            return 1
+        both = {f for _, f in A} & {g for _, g in B}   # a name that stands in both folders belongs to itself
+        pairs = [(os.path.join(x.a, f), os.path.join(x.b, g)) for k, f in A for m, g in B if k == m and (f == g or not {f, g} <= both)]
         only = [f for k, f in A if k not in dict(B)] + [g for k, g in B if k not in dict(A)]
     else:
         missing = [p for p in (x.a, x.b) if not os.path.isfile(p)]

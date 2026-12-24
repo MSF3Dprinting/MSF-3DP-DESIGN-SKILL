@@ -10,8 +10,9 @@ Produces, for one parameter set:
 Every image is rendered at 2x and downsampled (LANCZOS) and saved without metadata.
 Native OpenSCAD 2021.01 renders PNG only with a display: the script wraps openscad in `xvfb-run -a` when
 no DISPLAY is set. Works with any .scad — it only needs the file and its -D overrides.
-A render counts as failed when OpenSCAD fails, times out, writes no image, or reports an unknown module
-or function (a scene that calls a module the part file does not have renders an empty picture).
+A render counts as failed when OpenSCAD fails, times out, writes no image or an empty one, or reports an error or a
+warning that means a broken render (the list of sweep.py: OpenSCAD draws a picture all the same, without a piece).
+A -D name that neither the file nor a file it reads sets is refused: OpenSCAD would show the defaults.
 
 Usage
   python3 render_views.py part.scad --out img --name part
@@ -25,6 +26,11 @@ import os
 import shutil
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # the other scripts, also with python3 -I
+from lint_customizer import names_set   # noqa: E402
+from sweep import broken as is_broken   # noqa: E402  (the same messages count in sweep.py and export.sh)
 
 VIEWS = {
     # name: (extra openscad args)  — rotations are OpenSCAD's standard views
@@ -40,7 +46,6 @@ SCENES = {   # scene value in the context file -> (image suffix, camera)
 }
 SECTION_CAMERA = {"x": ["--projection=o", "--camera=0,0,0,90,0,90,500"],   # cut plane normal X: look along X
                   "y": ["--projection=o", "--camera=0,0,0,90,0,0,500"]}    # cut plane normal Y: look along Y
-BROKEN = ("unknown module", "unknown function", "Ignoring unknown module", "Ignoring unknown function")
 
 
 def openscad_cmd(openscad):
@@ -54,7 +59,7 @@ def render(openscad, scad, out_png, extra, defines, size, render_mode, timeout):
     if os.path.exists(out_png):
         os.remove(out_png)
     cmd = openscad_cmd(openscad) + ["-o", out_png, f"--imgsize={size[0]},{size[1]}", "--viewall", "--autocenter",
-                                    "--colorscheme=Cornfield"] + extra
+                                    "--colorscheme=Cornfield", "--csglimit=5000000"] + extra   # 100000: no part with 500 holes and 8 ribs
     if render_mode:
         cmd.append("--render=true")  # 2021.01 needs the explicit value; a bare --render swallows the next option
     for d in defines:
@@ -66,9 +71,12 @@ def render(openscad, scad, out_png, extra, defines, size, render_mode, timeout):
         msg = f"timeout after {timeout} s"
     else:
         out = p.stdout + p.stderr
-        broken = [l for l in out.splitlines() if any(b in l for b in BROKEN)]
+        broken = [l for l in out.splitlines() if is_broken(l)]
         if p.returncode == 0 and os.path.exists(out_png) and os.path.getsize(out_png) > 0 and not broken:
-            return True, ""
+            from PIL import Image
+            if not Image.open(out_png).convert("RGB").getcolors(1):   # None: more than one colour
+                return True, ""
+            broken = [l for l in out.splitlines() if "WARNING" in l] or ["the picture is empty"]
         err = broken or [l for l in out.splitlines() if "ERROR" in l or "WARNING" in l]
         msg = "; ".join(err[-3:]) or out.strip()[-300:] or f"exit {p.returncode}, no image"
     if os.path.exists(out_png):
@@ -134,6 +142,11 @@ def main(argv=None):
     ap.add_argument("--no-sheet", action="store_true", help="do not assemble the overview sheet")
     ap.add_argument("--ghosts", action="store_true", help="keep ghost/mating parts in the part views (default: pass -D show_ghosts=false, the convention of the file layout)")
     a = ap.parse_args(argv)
+    known = names_set([a.scad] + ([a.context] if a.context else []))
+    bad = [n for n in (d.split("=", 1)[0].strip() for d in a.defines) if not n.startswith("$") and n not in known]
+    if bad:
+        print(f"REFUSED: not defined in {os.path.basename(a.scad)}: {', '.join(bad)} (OpenSCAD would ignore it and show the defaults)")
+        return 2
     name = a.name or os.path.splitext(os.path.basename(a.scad))[0]
     os.makedirs(a.out, exist_ok=True)
     fw, fh = (int(v) for v in a.size.lower().split("x"))

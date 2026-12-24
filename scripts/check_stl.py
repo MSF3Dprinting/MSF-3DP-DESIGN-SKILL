@@ -28,20 +28,21 @@ Options
                       with --min-area 0.02 to catch small ledges and thin sheets
   --sliver 0.001      facets below this area are CGAL slivers and always ignored
   --bed-tol 0.05      a vertex within this height of the lowest point counts as on the bed
-  --max-size 200      maximum size per axis (mm); wins over --printer
-  --printer MK4S      check the build volume of this printer instead (MK4S, MK4, MK3S, MINI, XL, XL2, XL5,
+  --max-size 200      maximum size per axis (mm) instead of the 200 mm rule; with --printer both must hold
+  --printer MK4S      check the build volume of this printer (MK4S, MK4, MK3S, MINI, XL, XL2, XL5,
                       COREONE); the footprint may turn on the bed
   --expect-bodies 1   number of separate bodies the STL should contain
   --expect-voids 0    closed voids inside the bodies (sealed slits the design wants); any other count fails
   --min-wall 1.6      wall thickness the sections must reach (mm)
   --sections z,z,..   heights at which to slice and measure walls: numbers (mm), NN% of the height,
                       top-D (D mm below the top face), or "auto" = every 2.5 mm from 0.3 mm plus 0.3 mm
-                      below the top (every height band that holds a feature, and the top face)
+                      below the top; a groove or slot lower than 2.5 mm can lie between two cuts: add its
+                      height (auto,8.3). Heights outside the part are named; without any other the check uses auto
   --view-only         the STL is an assembled view, not a print file: only T4 (watertight, winding,
                       bodies) runs; the size limit, print position, overhangs and bridges are skipped (the
                       parts are printed one by one, so the assembly may be larger than the bed)
-  --allow-bridges     documented bridges do not fail the check (they are still listed); a face with no
-                      material below any of its edges always fails
+  --allow-bridges     documented bridges up to 10 mm do not fail the check (they are still listed); a longer one
+                      and a face with no material below any of its edges always fail
   --ledge 1.5         a horizontal downward region overhanging its supported edge by at most this (mm) is a
                       ledge (a chamfer step, a set-back edge): printable, listed only
   --no-islands        skip the island trace; --layer-h 0.2 sets its layer height
@@ -176,6 +177,18 @@ def wall_thickness(poly, max_probe=20.0, spacing=0.5, corner_ratio=4.0, parallel
     return float(dist[i]), (round(float(P[i, 0]), 2), round(float(P[i, 1]), 2)), len(P)
 
 
+def clear_plane(mesh, axis, at):
+    """The place `at` of a section along an axis (0, 1, 2), moved a hair when corners of the mesh lie exactly on it: such
+    a cut can lose pieces, fill holes and show walls of 0.02 mm. The larger side of a step in the part stays the one shown."""
+    v = mesh.vertices[:, axis]
+    step = 0.0007 if at < v.max() - 0.001 else -0.0007
+    for _ in range(50):
+        if np.abs(v - at).min() >= 1e-4:
+            break
+        at += step
+    return at
+
+
 def _in_zone(zone, P):
     m = np.ones(len(P), bool)
     for k, col in (("x", 0), ("y", 1)):
@@ -191,14 +204,15 @@ def section_report(mesh, z, min_wall, zones=()):
         import networkx  # noqa: F401  (trimesh needs it to close section polygons)
     except ImportError:
         return {"z": z, "error": "sections need the Python package networkx: pip install networkx (scripts/install_openscad.sh installs it)"}
+    cut = clear_plane(mesh, 2, z)
     try:
-        sec = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+        sec = mesh.section(plane_origin=[0, 0, cut], plane_normal=[0, 0, 1])
     except Exception as e:  # pragma: no cover
         return {"z": z, "error": str(e)}
     if sec is None:
         return {"z": z, "pieces": 0, "area": 0.0, "min_wall": None, "note": "no material at this height"}
     try:
-        T = np.eye(4); T[2, 3] = -z                  # 3D -> 2D keeps part X and Y, so zones and locations need no transform
+        T = np.eye(4); T[2, 3] = -cut                # 3D -> 2D keeps part X and Y, so zones and locations need no transform
         planar, _ = sec.to_2D(to_2D=T)
         polys = planar.polygons_full
     except Exception as e:  # pragma: no cover
@@ -259,10 +273,10 @@ PRINTER_BEDS = {   # build volume X, Y, Z in mm — --printer (or CHECK printer=
 
 
 def size_problem(size, max_size=None, printer=None):
-    """None when the part fits, else the reason. An explicit max_size wins; a named printer checks its build volume
-    (the footprint may turn on the bed); otherwise the MSF rule — 200 mm on every axis."""
-    if max_size is not None:
-        return None if max(size) <= max_size + 1e-6 else f"size {size} exceeds {max_size:g} mm on an axis — split the part"
+    """None when the part fits, else the reason. A named printer always checks its build volume (the footprint may turn on
+    the bed), max_size every axis (print_plate() writes one itself); with neither the MSF rule holds — 200 mm on every axis."""
+    if max_size is not None and max(size) > max_size + 1e-6:
+        return f"size {size} exceeds {max_size:g} mm on an axis — split the part"
     if printer:
         bed = PRINTER_BEDS.get(printer.upper().replace(" ", "").replace("-", "").replace("+", ""))
         if bed is None:
@@ -271,7 +285,7 @@ def size_problem(size, max_size=None, printer=None):
         if fx <= bx + 1e-6 and fy <= by + 1e-6 and size[2] <= bed[2] + 1e-6:
             return None
         return f"size {size} does not fit the {printer} build volume {list(bed)} mm — split the part"
-    return None if max(size) <= 200 + 1e-6 else f"size {size} exceeds 200 mm on an axis (MSF rule) — split the part, or name the printer"
+    return None if max_size is not None or max(size) <= 200 + 1e-6 else f"size {size} exceeds 200 mm on an axis (MSF rule) — split the part, or name the printer"
 
 
 def load_zones(path, variant=None):
@@ -289,6 +303,7 @@ def load_zones(path, variant=None):
 def xy_section(mesh, z):
     """The material at height z as one shapely geometry in part X/Y (None when there is none)."""
     from shapely.ops import unary_union
+    z = clear_plane(mesh, 2, z)
     sec = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
     if sec is None:
         return None
@@ -513,6 +528,11 @@ def check_file(path, limit=45.0, tol=0.05, min_area=0.5, sliver=0.001, bed_tol=0
     sloped = down & (angle < 89.9)
     horizontal = down & (angle >= 89.9)
     sig = sloped & (areas >= min_area)
+    small = sloped & ~sig & (angle > limit + tol)   # a ball, a ring or a thread has facets below min_area: those on one surface that faces down count together
+    if float(areas[small].sum()) >= 2.0:            # (the small undersides of all parts on a plate do not add up)
+        pairs = mesh.face_adjacency
+        patch = trimesh.graph.connected_component_labels(pairs[down[pairs].all(axis=1)], node_count=len(areas))
+        sig |= small & (np.bincount(patch, weights=areas * small)[patch] >= 2.0)
     if sig.any():
         i = int(np.argmax(np.where(sig, angle, -1)))
         worst = float(angle[i])
@@ -547,10 +567,11 @@ def check_file(path, limit=45.0, tol=0.05, min_area=0.5, sliver=0.001, bed_tol=0
         longest = max(b["span"] for b in real)
         msg = (f"{len(real)} bridge(s) above the bed, longest span {longest} mm (from the supported edges)"
                + (" — over the 10 mm limit" if longest > 10 else ""))
-        if allow_bridges:
+        if allow_bridges and longest <= 10:
             r["warn"].append(msg + " — accepted (--allow-bridges); document them in the README")
         else:
-            r["fail"].append(msg + " — avoid, or document and re-run with --allow-bridges")
+            r["fail"].append(msg + (" — --allow-bridges accepts up to 10 mm (T8)" if allow_bridges
+                             else " — avoid, or document and re-run with --allow-bridges"))
     if r["ledges"]:
         r["warn"].append(f"{len(r['ledges'])} ledge(s) overhanging at most {ledge:g} mm (chamfer steps, set-back edges): printable, listed only")
 
@@ -564,7 +585,13 @@ def check_file(path, limit=45.0, tol=0.05, min_area=0.5, sliver=0.001, bed_tol=0
     # T19 — sections, with the classified exception zones
     zone_list = load_zones(zones, variant) if isinstance(zones, str) else (zones or [])
     if isinstance(sections, str):
-        sections = section_heights(sections, float(hi[2] - lo[2]))
+        asked, height = [t.strip() for t in sections.split(",") if t.strip()], float(hi[2] - lo[2])
+        outside = [t for t in asked if not section_heights(t, height)]
+        sections = section_heights(sections, height)
+        if outside:   # a low variant: never a PASS without a measured wall
+            r["warn"].append(f"section height(s) {', '.join(outside)} lie outside the part ({height:.2f} mm high)"
+                             + ("" if sections else ": measured at the automatic heights instead"))
+            sections = sections or section_heights("auto", height)
     secs, classified = [], []
     for z in sections:
         here = [zn for zn in zone_list if not zn.get("z") or zn["z"][0] - 1e-6 <= z <= zn["z"][1] + 1e-6]

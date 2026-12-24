@@ -9,13 +9,14 @@
 #                        rib         | part="rib" | x10          -> rib_1 ... rib_10 as separate STL files
 #                        plate       | part="all"                -> all parts on one print plate
 #                        assembly    | part="assembly"           -> assembled view, goes to stl/view_only/
-#                 Values may contain spaces inside double quotes: label | label_text="BED 12"
-#                 Lines starting with # and blank lines are ignored. A -D name that neither the file nor a library
-#                 it includes defines is refused: OpenSCAD would ignore it and export the defaults.
+#                 A text stands in double quotes and may contain spaces, but not the sign |:   label | label_text="BED 12"
+#                 Lines starting with # and blank lines are ignored. Every variant has a name of its own. Refused, because
+#                 OpenSCAD would export another part without a message: a setting that neither the file nor a library it
+#                 reads sets (the argument of a module is none), and a number or true/false in quotes (dev_w="80").
 #   Without a variants file, the defaults are exported as one variant named "default".
 #   The tolerance coupon is not a variant: set COUPON=<coupon.scad> (e.g. COUPON=test_coupon.scad).
-# A model announces what each STL is, and the check settings for it, with one echo; per variant these tokens win
-# over SECTIONS and ALLOW_BRIDGES below:
+# A model announces what each STL is, and the check settings for it, with an echo; per variant these tokens win
+# over SECTIONS and ALLOW_BRIDGES below. Of a setting given in two CHECK lines the first counts; an unknown word fails:
 #   echo("CHECK expect_bodies=2 max_size=250")                print plate (print_plate() in helpers.scad writes it)
 #   echo("CHECK view_only expect_bodies=2")                   assembled view: watertight and bodies only
 #   echo("CHECK sections=5,20 min_wall=1.2 allow_bridges")    section heights (or sections=none), wall minimum, bridges
@@ -50,6 +51,7 @@
 [ -z "${BASH_VERSION:-}" ] && exec bash "$0" "$@"
 set -u
 SCAD="${1:?item.scad}"; VERSION="${2:?version, e.g. 1.0}"; VARIANTS="${3:-}"; CONTEXT="${4:-}"
+case "$VERSION" in *.txt|*.scad) echo "FAIL: the second argument is the version, e.g. 1.0 — not $VERSION"; exit 1;; esac
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 [ -f "$SCAD" ] || { echo "FAIL: $SCAD not found"; exit 1; }
 # STL export uses openscad-fast when it works (Manifold, several times faster); PNG views always use the native openscad.
@@ -91,30 +93,31 @@ wanted() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0;; es
   echo "=== export $(date -u +%FT%TZ)  $ITEM v$VERSION${ONLY:+  (only: $ONLY)}"
   echo "exporter: $("$OPENSCAD" --version 2>&1 | strip | head -1)  ($OPENSCAD)"
 } >> "$LOG"
+[ -z "$SLICE" ] && [ -z "${NO_SLICE:-}" ] && echo "NOTE: prusa-slicer is not installed: no slicer dry run (T15)" | tee -a "$LOG"
 [ "$moved" -gt 0 ] && echo "moved $moved log and check file(s) from stl/ to ${VDIR#$DIR/}/ — stl/ holds only printable STLs" | tee -a "$LOG"
 
 split_defs() {   # "a=1 b=\"x y\"" -> one -D argument per line, quotes kept (never eval)
-  python3 -c 'import shlex,sys; [print(t) for t in shlex.split(sys.argv[1], posix=False)]' "$1"
+  python3 -c 'import re,sys; [print(t) for t in re.findall(r"(?:\"(?:[^\"\\]|\\.)*\"|[^\s\"])+", sys.argv[1])]' "$1"
 }
 
-unknown_names() {   # the -D names of a variant that neither the file nor a library it includes defines
-  python3 - "$SCAD" "$1" <<'PY'
-import os, re, shlex, sys
-scad, defs = sys.argv[1], sys.argv[2]
-known, todo, seen = set(), [os.path.abspath(scad)], set()
-while todo:
-    f = todo.pop()
-    if f in seen or not os.path.exists(f):
-        continue
-    seen.add(f)
-    for ln in open(f, encoding="utf-8", errors="replace"):
-        m = re.match(r'\s*include\s*<([^>]+)>', ln)
-        if m:
-            todo.append(os.path.join(os.path.dirname(f), m.group(1)))
-        for m in re.finditer(r'(?:^|[;{(,])\s*([A-Za-z_]\w*)\s*=(?!=)', ln):
-            known.add(m.group(1))
-names = [t.split("=", 1)[0].strip() for t in shlex.split(defs, posix=False) if "=" in t]
-print(" ".join(n for n in names if not n.startswith("$") and n not in known))
+wrong_settings() {   # file, settings: what OpenSCAD would ignore or read as something else, without a message
+  python3 - "$HERE" "$1" "$2" <<'PY'
+import os, re, sys
+sys.dont_write_bytecode = True
+here, scad, defs = sys.argv[1:]
+sys.path.insert(0, here)
+from lint_customizer import names_set
+known, src = names_set([scad]), open(scad, encoding="utf-8", errors="replace").read()
+unknown, quoted = [], []
+for t in re.findall(r'(?:"(?:[^"\\]|\\.)*"|[^\s"])+', defs):
+    name, eq, value = t.partition("=")
+    if eq and not name.startswith("$") and name not in known:
+        unknown.append(name)
+    elif value.startswith('"') and re.search(rf"^\s*{re.escape(name)}\s*=\s*(?:true|false|-?[\d.]+)\s*;", src, re.M):
+        quoted.append(t)   # "false" is a text and counts as true
+file = os.path.basename(scad)
+print("; ".join([f"not defined in {file} or the libraries it includes: {' '.join(unknown)} (OpenSCAD would ignore it and export the defaults)"] * bool(unknown)
+                + [f"a number or true/false in {file}, write it without quotes: {' '.join(quoted)}"] * bool(quoted)))
 PY
 }
 
@@ -131,8 +134,8 @@ second_pass() {   # second overhang pass on a print STL: facets down to 0.02 mm�
 slice_one() {   # T15 on a print STL: grams, hours and the slicer's warnings (slicer_dry_run.py); stl, printer
   local sl rc=0
   sl="$(python3 "$HERE/slicer_dry_run.py" "$1" ${2:+--printer "$2"} --out "$VDIR" 2>&1)" || rc=$?
-  echo "$sl" | head -3 | sed 's/^/  /'
-  echo "      slicer: $(echo "$sl" | head -1)" >> "$LOG"
+  echo "$sl" | sed 's/^/  /'
+  echo "$sl" | grep -v '^  (' | sed -E 's/^ *(slicer: )?/      slicer: /' >> "$LOG"
   [ "$rc" -eq 3 ] && return 0   # SKIP: no preset for that printer in the installed bundle — said in the line above
   return $rc
 }
@@ -148,11 +151,13 @@ export_one() {   # name, defines, copies
     grep -qsE "^[[:space:]]*${name}_${k}[[:space:]]*(\||$)" "$VARIANTS" "$DIR"/variants*.txt || rm -f "$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl"   # wing_2 can be a variant
     k=$((k + 1))
   done
-  bad="$(unknown_names "$defs")"
+  bad="$(wrong_settings "$SCAD" "$defs")" || bad="the settings could not be checked"
   if [ -n "$bad" ]; then
-    echo "FAIL $name — not defined in $(basename "$SCAD") or the libraries it includes: $bad (OpenSCAD would ignore it and export the defaults)"
-    FAIL=1; echo "FAIL $name  unknown name(s): $bad  [$defs]" >> "$LOG"; return
+    echo "FAIL $name — $bad"; FAIL=1; echo "FAIL $name  $bad  [$defs]" >> "$LOG"; return
   fi
+  case "$copies" in *[!0-9]*)
+    echo "FAIL $name — write the number of copies as x3, not as $copies (a text cannot contain the sign |)"
+    FAIL=1; echo "FAIL $name  number of copies: $copies  [$defs]" >> "$LOG"; return;; esac
   if ! "$OPENSCAD" -o "$stl" --export-format binstl ${args[@]+"${args[@]}"} "$SCAD" > "$log" 2>&1; then
     local why; why="$(strip < "$log" | grep -E "^(ERROR|WARNING)|Assertion" | head -1 | tr '\n' ' ')"
     rm -f "$stl"; echo "FAIL render $name — ${why:-see ${log#$DIR/}}"; FAIL=1; echo "FAIL render $name  [$defs]  ${why}" >> "$LOG"; return
@@ -165,10 +170,12 @@ export_one() {   # name, defines, copies
   fi
   python3 "$HERE/stl_clean.py" "$stl" --quiet | tee -a "$LOG"
   local chk=(python3 "$HERE/check_stl.py" "$stl" --json "$VDIR/${name}.check.json") ce view="" sec="$SECTIONS" br="${ALLOW_BRIDGES:-}" extra=() tok
-  local mmp="" mmw="" pr="${PRINTER:-}"
-  ce="$(strip < "$log" | grep -oE 'CHECK( +[a-z_]+(=[^ "]+)?)+' | head -1)"
-  for tok in ${ce#CHECK}; do
+  local mmp="" mmw="" pr="${PRINTER:-}" odd=""
+  # every CHECK line (print_plate() writes one itself), back to front: of a setting given twice the first one counts
+  ce="$(strip < "$log" | sed -nE 's/^ECHO: (\w+ = )?"[ \t]*CHECK\b:?//p' | tr -d '"' | tr -s ' ' '\n' | tac)"
+  for tok in $ce; do
     case "$tok" in
+      plate)           ;;
       expect_bodies=*) extra+=(--expect-bodies "${tok#*=}");;
       max_size=*)      extra+=(--max-size "${tok#*=}");;
       min_wall=*)      extra+=(--min-wall "${tok#*=}");;
@@ -179,15 +186,18 @@ export_one() {   # name, defines, copies
       printer=*)       pr="${tok#*=}";;
       mm_set=*)        mmp="${tok#*=}"; extra+=(--mm-piece);;
       mm_whole=*)      mmw="${tok#*=}";;
+      *)               odd=" $tok$odd";;
     esac
   done
   [ -n "$br" ] && extra+=(--allow-bridges)
   [ -n "$pr" ] && extra+=(--printer "$pr")
   local part; part="$(split_defs "$defs" | sed -n 's/^part=//p' | tr -d '"' | head -1)"   # zones match the variant or its part
+  [ -n "$part" ] || part="$(sed -nE 's/^part *= *"([^"]*)".*/\1/p' "$SCAD" | head -1)"   # part= left out: the default of the file, as sweep.py does
   [ -n "$ZONES_FILE" ] && chk+=(--zones "$ZONES_FILE" --variant "$name${part:+,$part}")
   chk+=(${extra[@]+"${extra[@]}"})
   [ -z "$view" ] && [ -n "$sec" ] && chk+=(--sections "$sec")
   local verdict="ok   "
+  [ -n "$odd" ] && { FAIL=1; verdict="FAIL "; echo "FAIL $name — not a check setting:$odd (write echo(\"CHECK name=value name=value\"), no blank inside a setting)" | tee -a "$LOG"; }
   if ! "${chk[@]}"; then FAIL=1; verdict="FAIL "; fi
   if [ -z "$view" ] && [ -z "$mmp" ] && ! second_pass "$stl" ${extra[@]+"${extra[@]}"}; then FAIL=1; verdict="FAIL "; fi
   if [ -n "$SLICE" ] && [ -z "$view" ] && [ -z "$mmp" ]; then   # T15: grams, hours and the slicer's warnings
@@ -203,7 +213,7 @@ export_one() {   # name, defines, copies
   else
     EXPECTED+=("$stl"); echo "$verdict $name  $(basename "$stl")  [$defs]" >> "$LOG"
   fi
-  [ -n "$mmp" ] && MM_PIECES[$mmp]="${MM_PIECES[$mmp]:-} $stl"   # checked as a set once every variant is exported
+  [ -n "$mmp" ] && MM_PIECES[$mmp]="${MM_PIECES[$mmp]:-}$stl"$'\n'   # one path per line; checked as a set once every variant is exported
   [ -n "$mmw" ] && MM_WHOLE[$mmw]="$stl"
   if [ -z "${NO_RENDERS:-}" ]; then
     local rv=(python3 "$HERE/render_views.py" "$SCAD" --out "$DIR/img" --name "${ITEM}_${name}" --openscad "$NATIVE_OPENSCAD")
@@ -222,13 +232,18 @@ export_one() {   # name, defines, copies
 
 if [ -n "$VARIANTS" ]; then
   [ -f "$VARIANTS" ] || { echo "FAIL: variants file $VARIANTS not found"; echo "FAIL variants file $VARIANTS not found" >> "$LOG"; exit 1; }
+  python3 -c 'import sys; open(sys.argv[1], encoding="utf-8").read()' "$VARIANTS" 2>/dev/null || { echo "FAIL: $VARIANTS is not saved as UTF-8 — letters such as é would come out as empty boxes" | tee -a "$LOG"; exit 1; }
   while IFS='|' read -r name defs copies; do
+    name="${name#$'\xef\xbb\xbf'}"   # the mark that Windows can put at the start of a file
     name="$(echo "$name" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"; defs="$(echo "${defs:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
     copies="$(echo "${copies:-}" | sed 's/^[[:space:]]*x\?//;s/[[:space:]]*$//')"; [ -z "$copies" ] && copies=1
-    [ -z "$name" ] && continue; case "$name" in \#*) continue;; esac
+    [ -z "$name$defs" ] && continue; case "$name" in \#*) continue;; esac
+    case "$name|$defs" in "|"*|*[=\"]*"|") echo "FAIL $VARIANTS — a line without its name or without the sign | (write <name> | <settings>): $name | $defs" | tee -a "$LOG"; FAIL=1; continue;; esac
     wanted "$name" || continue
     export_one "$name" "$defs" "$copies"
-  done < "$VARIANTS"
+  # The assembled view first: a context scene can show its STL (ctx_installed_stl). grep also ends a last line without a line end.
+  done < <(grep -a 'part="assembly"' "$VARIANTS"; grep -av 'part="assembly"' "$VARIANTS")
+  [ -z "$ONLY" ] && [ "$SEEN" = "," ] && { FAIL=1; echo "FAIL $VARIANTS — no variant in it, nothing was exported" | tee -a "$LOG"; }
 elif wanted default; then
   export_one "default" ""
 fi
@@ -244,15 +259,17 @@ if [ -n "${COUPON:-}" ] && wanted coupon; then
     CSTL="$DIR/stl/${ITEM}_coupon_v${VERSION}.stl"; CLOG="$VDIR/coupon.log"
     rm -f "$CSTL"
     "$OPENSCAD" -o "$CSTL" --export-format binstl ${CARGS[@]+"${CARGS[@]}"} "$CP" > "$CLOG" 2>&1; CRC=$?
-    CFATAL="$(broken "$CLOG")"
-    if [ "$CRC" -eq 0 ] && [ -n "$CFATAL" ]; then
+    CFATAL="$(broken "$CLOG")"; CBAD="$(wrong_settings "$CP" "${COUPON_D:-}")" || CBAD="the settings could not be checked"
+    if [ -n "$CBAD" ]; then
+      rm -f "$CSTL"; echo "FAIL coupon — COUPON_D: $CBAD"; FAIL=1; echo "FAIL coupon  $CBAD  [${COUPON_D:-}]" >> "$LOG"
+    elif [ "$CRC" -eq 0 ] && [ -n "$CFATAL" ]; then
       rm -f "$CSTL"; echo "FAIL coupon — broken render: $CFATAL"; FAIL=1; echo "FAIL coupon broken render: $CFATAL" >> "$LOG"
     elif [ "$CRC" -eq 0 ]; then
       EXPECTED+=("$CSTL")
       python3 "$HERE/stl_clean.py" "$CSTL" --quiet | tee -a "$LOG"
       echo "coupon  $(basename "$CSTL")  [${COUPON_D:-defaults}]" >> "$LOG"
       strip < "$CLOG" | grep "^ECHO" | sed 's/^ECHO: //' | tee -a "$LOG"
-      python3 "$HERE/check_stl.py" "$CSTL" --quiet || { FAIL=1; echo "FAIL check coupon" >> "$LOG"; }
+      python3 "$HERE/check_stl.py" "$CSTL" --quiet ${PRINTER:+--printer "$PRINTER"} || { FAIL=1; echo "FAIL check coupon" >> "$LOG"; }
       second_pass "$CSTL" || FAIL=1
       [ -n "$SLICE" ] && { slice_one "$CSTL" "${PRINTER:-}" || FAIL=1; }
       if [ -z "${NO_RENDERS:-}" ]; then
@@ -284,8 +301,11 @@ fi
 
 for set in "${!MM_PIECES[@]}"; do   # each multi-material set against its single body
   echo "--- colour set $set"
-  MMW=(); [ -n "${MM_WHOLE[$set]:-}" ] && MMW=(--whole "${MM_WHOLE[$set]}")
-  if python3 "$HERE/check_mm_set.py" ${MM_PIECES[$set]} ${MMW[@]+"${MMW[@]}"} --json "$VDIR/${set}_mm_set.json"; then
+  if [ -z "${MM_WHOLE[$set]:-}" ]; then
+    FAIL=1; echo "FAIL colour set $set — not compared: export every colour and the single body (CHECK mm_whole=$set) in one run" | tee -a "$LOG"; continue
+  fi
+  mapfile -t MMP <<< "${MM_PIECES[$set]%$'\n'}"
+  if python3 "$HERE/check_mm_set.py" "${MMP[@]}" --whole "${MM_WHOLE[$set]}" --json "$VDIR/${set}_mm_set.json"; then
     echo "ok    colour set $set: pieces match the single body" >> "$LOG"
   else
     FAIL=1; echo "FAIL colour set $set — see check_mm_set.py above" | tee -a "$LOG"
@@ -298,12 +318,25 @@ if [ -n "$ONLY" ]; then   # a name in ONLY that matched nothing is a typo, not a
   done
 fi
 
+DUP="$(printf '%s\n' ${EXPECTED[@]+"${EXPECTED[@]}"} | grep '\.stl$' | sort | uniq -d | sed 's|.*/||' | tr '\n' ' ')"
+[ -n "$DUP" ] && { FAIL=1; echo "FAIL two variants wrote the same file, only the last part is left — give each its own name: $DUP" | tee -a "$LOG"; }
 echo "=== files (STLs and the pictures each variant needs)"
 for f in ${EXPECTED[@]+"${EXPECTED[@]}"}; do
   if [ -s "$f" ]; then printf '  %8d bytes  %s\n' "$(stat -c %s "$f")" "${f#$DIR/}"
   else echo "  MISSING  ${f#$DIR/}"; FAIL=1; echo "MISSING ${f#$DIR/}" >> "$LOG"; fi
 done
+if [ -z "$ONLY" ]; then for f in "$DIR/stl/${ITEM}"_*_v"$VERSION".stl "$DIR/stl/view_only/${ITEM}"_*_v"$VERSION".stl; do   # of a variant that was renamed or removed?
+  [ -f "$f" ] || continue; n="$(basename "$f" "_v$VERSION.stl")"; n="${n#"${ITEM}_"}"
+  for o in "$DIR/${ITEM}"_*.scad; do case "$(basename "$f")" in "$(basename "$o" .scad)"_*) continue 2;; esac; done   # of bed_sheet.scad, not of bed.scad
+  printf '%s\n' ${EXPECTED[@]+"${EXPECTED[@]}"} | grep -qxF -- "$f" && continue
+  grep -qsE "^[[:space:]]*(${n}[[:space:]]*(\||$)|${n%_*}[[:space:]]*\|.*\|[[:space:]]*x?[0-9])" "$DIR"/variants*.txt && continue   # of another list
+  echo "  NOTE  not from this run, delete it if nothing exports it any more: ${f#$DIR/}" | tee -a "$LOG"
+done; fi
 echo "    logs, OpenSCAD output and check files: ${VDIR#$DIR/}/"
 echo "=== done, exit $FAIL  (exporter: $OPENSCAD)" | tee -a "$LOG"
-sed -i "s|$DIR/||g; s|$HERE/|tools/|g" "$VDIR"/*.txt "$VDIR"/*.log "$VDIR"/*.json 2>/dev/null   # no path of this computer in the package
+# no path of this computer in the package. Only in the files of this run: a sweep or another export may still be writing the others
+OWN=("$LOG"); IFS=, read -ra NAMES <<< "${SEEN#,}"
+for n in ${NAMES[@]+"${NAMES[@]}"}; do OWN+=("$VDIR/$n.log" "$VDIR/$n.check.json" "$VDIR/${ITEM}_${n}_v${VERSION}_slice.json"); done
+for n in "${!MM_PIECES[@]}"; do OWN+=("$VDIR/${n}_mm_set.json"); done
+sed -i "s|$DIR/||g; s|$HERE/|tools/|g" "${OWN[@]}" 2>/dev/null
 exit $FAIL
