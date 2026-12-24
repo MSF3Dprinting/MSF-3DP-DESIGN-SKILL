@@ -19,7 +19,7 @@
 // Boolean hygiene (2021.01 / CGAL): cutters extend EPS or more beyond the faces they cut; never let a
 // cutter face coincide with a part face. Clip cutters to the region they are meant to cut.
 // Construction (references/openscad-environment.md §6.2): release geometry has no minkowski() and no 3D hull()
-// over prism-like solids — in openscad-fast both go through the CGAL hull, which failed on non-trivial shapes,
+// over prism-like solids — in OpenSCAD 2025.07 both go through the CGAL hull, which failed on non-trivial shapes,
 // once silently with a hollow wall. Chamfered outlines are one lofted polyhedron (chamfered_outline, gpoly);
 // a rounded edge round an opening is one swept polyhedron (edge_round). 2D hull(), 2D minkowski(), offset()
 // and linear_extrude(scale = ...) stay fine.
@@ -212,7 +212,7 @@ module edge_round(path, z, r, side = 1, fn = undef) {
 // ---------------------------------------------------------------- 3D --------------------------------
 
 // OLD FILES ONLY — not for release geometry (references/openscad-environment.md §6.2): a 3D hull() of inset
-// slabs, which openscad-fast sends through the CGAL hull. New parts use chamfered_outline() or gpoly().
+// slabs, which OpenSCAD 2025.07 sends through the CGAL hull. New parts use chamfered_outline() or gpoly().
 // Extrude a CONVEX 2D child to height h with a 45° bottom chamfer c_bot (elephant's foot) and an
 // optional 45° top chamfer c_top.
 module chamfered_prism(h, c_bot = 0.4, c_top = 0) {

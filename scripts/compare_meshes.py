@@ -12,11 +12,12 @@ checks carry over; run check_stl.py on that file again (seconds) for watertightn
 
 Usage
   python3 compare_meshes.py old.stl new.stl
-  python3 compare_meshes.py old_stl/ new_stl/        # every .stl present in both folders
+  python3 compare_meshes.py old_stl/ new_stl/        # every .stl present in both folders (their version in the name does not count)
 Exit code 0 when every pair is identical or the same geometry, 1 otherwise.
 """
 import argparse
 import os
+import re
 import sys
 
 import numpy as np
@@ -38,9 +39,10 @@ def surface_distance(pa, pb):
     from trimesh.proximity import closest_point
     d = 0.0
     for m, other in ((pa, pb), (pb, pa)):
-        pts = np.vstack([m.vertices, m.triangles_center])
-        _, dist, _ = closest_point(other, pts)
-        d = max(d, float(np.max(dist)))
+        same = set(map(tuple, np.round(np.vstack([other.vertices, other.triangles_center]), 4)))
+        pts = np.array([p for p in np.vstack([m.vertices, m.triangles_center]) if tuple(np.round(p, 4)) not in same])
+        for k in range(0, len(pts), 5000):                             # in pieces: all at once can need several GB
+            d = max(d, float(np.max(closest_point(other, pts[k:k + 5000])[1])))
     return d
 
 
@@ -73,9 +75,10 @@ def main(argv=None):
     ap.add_argument("a"); ap.add_argument("b")
     x = ap.parse_args(argv)
     if os.path.isdir(x.a) and os.path.isdir(x.b):
-        names = sorted(set(f for f in os.listdir(x.a) if f.lower().endswith(".stl")) & set(os.listdir(x.b)))
-        only = sorted(set(f for f in os.listdir(x.a) + os.listdir(x.b) if f.lower().endswith(".stl")) - set(names))
-        pairs = [(os.path.join(x.a, n), os.path.join(x.b, n)) for n in names]
+        A, B = ([(re.sub(r"_v\d[^_]*(?=\.stl$)", "", f, flags=re.I), f) for f in sorted(os.listdir(d)) if f.lower().endswith(".stl")]
+                for d in (x.a, x.b))   # (name without its version, name): item_part_v1.0.stl belongs to item_part_v1.1.stl
+        pairs = [(os.path.join(x.a, f), os.path.join(x.b, g)) for k, f in A for m, g in B if k == m]
+        only = [f for k, f in A if k not in dict(B)] + [g for k, g in B if k not in dict(A)]
     else:
         missing = [p for p in (x.a, x.b) if not os.path.isfile(p)]
         if missing:

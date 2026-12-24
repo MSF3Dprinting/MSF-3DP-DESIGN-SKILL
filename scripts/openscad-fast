@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# openscad-fast — OpenSCAD 2025.07 with the Manifold engine (npm openscad-wasm), same arguments as `openscad`
-# for geometry export (-o out.stl -D ... file.scad) and --version. No PNG and no 3MF here: use `openscad` (native)
-# for images. Messages are printed without prefix, exactly like the native binary.
+# openscad-fast — the exporter, with the Manifold engine and the same arguments as `openscad` for geometry export
+# (-o out.stl -D ... file.scad) and --version: OpenSCAD 2026.08.01, the version of the MSF customizer site, when
+# install_openscad.sh could put it in $HOME/.openscad-site; otherwise OpenSCAD 2025.07 (npm openscad-wasm). Use
+# `openscad` (native 2021.01) for images. Messages are printed without prefix, exactly like the native binary.
+SITE="$HOME/.openscad-site/squashfs-root/AppRun"
+"$SITE" --version >/dev/null 2>&1 && exec "$SITE" --backend=manifold "$@"
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"   # resolve the symlink (/usr/local/bin/openscad-fast) to the real folder
 exec node "$HERE/openscad_manifold.mjs" "$@"

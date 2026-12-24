@@ -21,11 +21,12 @@ Each case is classified
          parameters at their defaults) a guard is a T3 failure: the user meets it with one click, so narrow
          the range or let the sizes that depend on it follow (0 = automatic). A guard at the defaults is a
          T1 failure. In a --random or --spec case a guard is the right answer to an invalid combination.
-  FAIL   any other error, a timeout, an empty STL, or a warning that means the case did not test what it
-         says: an unknown variable (a -D value OpenSCAD could not read, e.g. Python's True), an unknown
-         module or function, an undefined operation, an argument a module does not have, a 2-manifold or
-         CGAL error.
-A PASS whose STL is byte-identical to the defaults of its group is marked NO EFFECT: the parameter changed
+  FAIL   any other error (OpenSCAD can print one, leave the piece out and still end well), a timeout, an
+         empty STL, or a warning that means the case did not test what it says: an unknown variable (a -D
+         value OpenSCAD could not read, e.g. Python's True), an unknown module or function, a missing library,
+         an undefined operation, an argument a module does not have, a size or angle that is no number, a
+         piece left out, a 2-manifold or CGAL error.
+A PASS whose STL holds the same part as the defaults of its group is marked NO EFFECT: the parameter changed
 nothing, usually because the feature it drives is switched off at the defaults. Sweep it again with that
 feature on (--fixed).
 It refuses a case whose parameter is not a Customizer parameter of the file (OpenSCAD would silently ignore
@@ -55,39 +56,48 @@ Every PASS STL is cleaned of zero-area specks (stl_clean.py) before check_stl.py
 
 cases.json: {"cases": [{"name": "wide", "D": {"dev_w": 150, "part": "holder", "drain": true}}, ...]}
   JSON true / false / null are written as true / false / undef, never as Python's True / False / None.
-Fixed overrides for every case: --fixed 'part="holder"' --fixed 'fn_export=48'
+Fixed overrides for every case: --fixed 'part="holder"'
 """
 import argparse
+import contextlib
 import hashlib
 import itertools
 import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 sys.dont_write_bytecode = True   # no __pycache__ next to the scripts (it breaks `cp scripts/* tools/`)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # the other scripts, also with python3 -I
 
-ASSIGN = re.compile(r'^\s*([A-Za-z_]\w*)\s*=\s*([^;]+?)\s*;\s*(?://\s*(.*))?$')
-GROUP = re.compile(r'^\s*/\*\s*\[([^\]]*)\]\s*\*/\s*$')
+ASSIGN = re.compile(r'^\s*([A-Za-z_]\w*)\s*=\s*((?:"(?:[^"\\]|\\.)*"|[^;"])+?)\s*;\s*(?://\s*(.*))?$')
+GROUP = re.compile(r'^\s*/\*(?:(?![\w/])[^\[])*\[([^\]]+)\](?:(?!\*/).)*\*/\s*(?:/\*(?:(?!\*/).)*\*/\s*)*(?://.*)?$')
 END = re.compile(r'^\s*(//\s*=+\s*derived|module\s|function\s)', re.I)
 NUM = r'-?(?:\d+\.?\d*|\.\d+)(?:[eE]-?\d+)?'
 RANGE = re.compile(rf'^\[\s*{NUM}\s*(?::\s*{NUM}\s*){{1,2}}\]$')
 CHECK_RE = re.compile(r'CHECK((?:\s+\w+(?:=[^\s"]+)?)+)')
-# Warnings that mean the case did not test what it says (keep in step with FATAL in export.sh)
-FATAL = re.compile(r'unknown variable|unknown module|unknown function|undefined operation|not specified as parameter|'
-                   r'too many unnamed arguments|2-manifold|cgal error|unable to convert', re.I)
+# Warnings that mean the case did not test what it says (keep in step with FATAL_RE in export.sh)
+FATAL = re.compile(r"unknown variable|unknown module|unknown function|undefined operation|not specified as parameter|"
+                   r"too many unnamed arguments|2-manifold|cgal error|unable to convert|can't open|can't find|couldn't be opened|"
+                   r"ignoring [23]d child|problem converting rotate|not-a-number|bad range parameter|range check failed|"
+                   r"point index|conversion failed|should be a number|could not be converted|invalid type|"
+                   r"children index|bad parameter type|support child modules|does not match|requires|unknown value for|"
+                   r"for cross\(\)|infinite or nan|but step is", re.I)
 RESULT_LINE = re.compile(r"^(PASS|GUARD|FAIL)\s+(.+?)\s+(\d+(?:\.\d+)?)s(?:\s|$)")
 LABEL_RE = re.compile(r" — label: (.*)$")
 
 
 def parse_params(path):
     """Customizer parameters: {name: {"default", "kind": range|dropdown|bool|number|string|other, ...}}."""
-    params, group = {}, ""
-    for line in open(path, encoding="utf-8"):
-        if END.match(line):
+    from lint_customizer import code_only
+    params, group, src = {}, "", open(path, encoding="utf-8").read()
+    for line, code in zip(src.split("\n"), code_only(src).split("\n")):   # code: without comments and texts
+        if END.match(line) and (code.strip() or line.lstrip().startswith("//")):   # not a word in a /* comment */
             break
         g = GROUP.match(line)
         if g:
@@ -96,7 +106,7 @@ def parse_params(path):
         if group.lower() == "hidden":
             continue
         m = ASSIGN.match(line)
-        if not m or m.group(1) in params:
+        if not m or not code.strip() or m.group(1) in params:
             continue
         name, default, ann = m.group(1), m.group(2).strip(), (m.group(3) or "").strip()
         spec = ann.split("]")[0] + "]" if ann.startswith("[") else ""
@@ -265,9 +275,14 @@ def check_args_from(out):
     return ca
 
 
+def broken(line):
+    """True for a message of a broken render: any error, or one of the warnings above. OpenSCAD writes a file anyway."""
+    return line.startswith(("ERROR:", "EXPORT-ERROR:")) or bool(line.startswith("WARNING:") and FATAL.search(line))
+
+
 def run_case(openscad, scad, case, params, fixed, outdir, timeout):
     stl = os.path.join(outdir, re.sub(r"[^\w.=-]+", "_", case["name"]) + ".stl")
-    if os.path.exists(stl):
+    with contextlib.suppress(FileNotFoundError):
         os.remove(stl)
     defs = [fmt(k, v, params) for k, v in case["D"].items()] + list(fixed)
     cmd = [openscad, "-o", stl, "--export-format", "binstl"]
@@ -283,13 +298,13 @@ def run_case(openscad, scad, case, params, fixed, outdir, timeout):
         return dict(base, status="FAIL", reason=f"timeout after {timeout} s", seconds=timeout)
     secs = round(time.time() - t0, 1)
     lines = [re.sub(r"^\[OpenSCAD[^\]]*\]:\s*", "", l) for l in out.splitlines()]   # tolerate an older wrapper's prefix
-    fatal = [l for l in lines if l.startswith(("WARNING", "ERROR")) and FATAL.search(l)]
-    unknown = [l for l in fatal if "unknown" in l.lower()]
+    guards = [l for l in lines if l.startswith("ERROR: Assertion")]   # their text is the model's own: no word in it counts
+    fatal = [l for l in lines if broken(l) and l not in guards]
+    unknown = [l for l in fatal if re.search(r"unknown (variable|module|function)", l, re.I)]
     if unknown:   # a name OpenSCAD could not resolve: the case is broken whatever a guard says next
         return dict(base, status="FAIL", reason="broken case: " + unknown[0].strip()[:300], seconds=secs)
-    m = next((l for l in lines if "Assertion" in l and "ERROR" in l), None)
-    if m:
-        return dict(base, status="GUARD", reason=m.strip()[:300], seconds=secs)
+    if guards:
+        return dict(base, status="GUARD", reason=guards[0].strip()[:300], seconds=secs)
     if fatal:
         return dict(base, status="FAIL", reason="broken case: " + fatal[0].strip()[:300], seconds=secs)
     if rc == 0 and os.path.exists(stl) and os.path.getsize(stl) > 84:
@@ -300,6 +315,22 @@ def run_case(openscad, scad, case, params, fixed, outdir, timeout):
     err = [l for l in lines if l.startswith(("ERROR", "WARNING")) or "FAILED" in l]
     reason = err[0] if err else ("no geometry: " + next((l for l in lines if "empty" in l.lower()), "no STL written"))
     return dict(base, status="FAIL", reason=reason.strip()[:300], seconds=secs)
+
+
+def same_part(stl, ref):
+    """True when two STL files that are not byte-identical still hold the same part: OpenSCAD 2026.08.01 cuts some models
+    into slightly different triangles in every run."""
+    try:
+        if abs(os.path.getsize(stl) - os.path.getsize(ref)) > 0.02 * os.path.getsize(ref):
+            return False
+        from compare_meshes import compare
+        from stl_clean import clean
+        with tempfile.TemporaryDirectory() as tmp:   # cleaned copies: a speck of no size is no difference
+            a, b = (shutil.copy(f, os.path.join(tmp, n)) for f, n in ((stl, "a.stl"), (ref, "b.stl")))
+            clean(a); clean(b)
+            return compare(a, b)[0] != "different"
+    except Exception:   # a package is missing, or another sweep uses this folder: only a hint is lost
+        return False
 
 
 def read_label(header):
@@ -395,7 +426,7 @@ def main(argv=None):
     ap.add_argument("--random", type=int, default=0, metavar="N", help="N random multi-parameter cases instead of the auto cases")
     ap.add_argument("--seed", type=int, default=1, help="seed of --random (default 1)")
     ap.add_argument("--openscad", default=None, help="default: openscad-fast (Manifold) if it works, else openscad")
-    ap.add_argument("--out", default="sweep_out")
+    ap.add_argument("--out", help="folder for the STL files (default: sweep_out, and in it one folder per --report)")
     ap.add_argument("--timeout", type=int, default=180)
     ap.add_argument("--check", action="store_true", help="run check_stl.py on every PASS case")
     ap.add_argument("--check-every", type=int, default=1, metavar="K",
@@ -413,6 +444,10 @@ def main(argv=None):
         ap.error("give the .scad file (or --merge REPORT ...)")
     if sum(bool(x) for x in (a.spec, a.random, a.per)) > 1:
         ap.error("--spec, --random and --per are separate kinds of run: use one at a time")
+    a.out = a.out or os.path.join("sweep_out", os.path.splitext(os.path.basename(a.report))[0])   # chunks can run side by side
+    own_zones = os.path.splitext(a.scad)[0] + "_zones.json"
+    if a.zones is None and os.path.exists(own_zones):   # as export.sh does
+        a.zones = own_zones
 
     a.openscad = a.openscad or pick_openscad()
     if a.openscad.endswith("openscad-fast") and not os.access(a.openscad, os.X_OK):
@@ -467,7 +502,10 @@ def main(argv=None):
     emit(f"sweep of {a.scad} — {len(cases)} cases — {time.strftime('%Y-%m-%d %H:%M')} — engine {os.path.basename(a.openscad)}"
          + (f" — resuming, {len(previous)} cases already done" if previous else "")
          + (f" — cases saved in {rpath}" if a.random else "") + f" — label: {label}")
-    results, case_lines, ref_sig, n_pass = [], [], {}, 0
+    texts = [n for n, i in params.items() if i["kind"] == "string"]
+    if texts and not a.spec:
+        emit(f"NOTE: not swept, a text: {', '.join(texts)} — test the longest text its limit allows with --spec (T13)")
+    results, case_lines, ref_sig, ref_stl, n_pass = [], [], {}, {}, 0
     for c in cases:
         group = c.get("group", "")
         if c["name"] in previous:
@@ -477,17 +515,18 @@ def main(argv=None):
             if c["kind"] == "defaults" or c["name"].endswith(":defaults"):   # the reference for NO EFFECT, if its STL is still there
                 old = os.path.join(a.out, re.sub(r"[^\w.=-]+", "_", c["name"]) + ".stl")
                 if os.path.exists(old):
-                    ref_sig[group] = hashlib.sha1(open(old, "rb").read()).hexdigest()
+                    ref_sig[group], ref_stl[group] = hashlib.sha1(open(old, "rb").read()).hexdigest(), old
             continue
         r = run_case(a.openscad, a.scad, c, params, a.fixed, a.out, a.timeout)
         is_defaults = c["kind"] == "defaults"
         if is_defaults and r["status"] == "PASS":
-            ref_sig[group] = r["sig"]
+            ref_sig[group], ref_stl[group] = r["sig"], r["stl"]
         if r["status"] == "GUARD" and is_defaults:
             r["status"], r["reason"] = "FAIL", "T1: the defaults are stopped by a guard — " + r["reason"]
         elif r["status"] == "GUARD" and c["kind"] == "auto":
             r["reason"] = "T3: " + r["reason"]
-        if r["status"] == "PASS" and c["kind"] == "auto" and ref_sig.get(group) == r.get("sig"):
+        if r["status"] == "PASS" and c["kind"] == "auto" and group in ref_sig and (
+                ref_sig[group] == r["sig"] or same_part(r["stl"], ref_stl[group])):
             r["reason"] = "NO EFFECT (same STL as the defaults)" + ("; " + r["reason"] if r["reason"] else "")
         if r["status"] == "PASS" and a.check:
             try:

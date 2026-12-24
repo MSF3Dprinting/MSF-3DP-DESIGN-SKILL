@@ -5,7 +5,7 @@
 ## 9. Compatibility systems, text, colour bands, stands, artwork, adapted designs
 
 ### 9.1 UMS‑compatible hooks, holders and clamps
-- Every holder = **back part** (bed rail, pole, trolley, wall) + **front part** (holds one specific device), sharing the common sliding interface. Treat the interface geometry and its tolerances as a fixed standard: import or copy it from the reference design, never redraw it approximately — any change breaks interchangeability.
+- Every holder = **back part** (bed rail, pole, trolley, wall) + **front part** (holds one specific device), sharing the common sliding interface. Treat the interface geometry and its tolerances as a fixed standard: copy its measured values from the reference design (never `import()` its file: the customizer site refuses that, §7.8), never redraw it approximately — any change breaks interchangeability.
 - **Items that hang default to a UMS V1 front part** (owner, Nov 2026 — "HAVE to be compatible with UMS"): ask only when there is a reason not to (§3.2 block 4).
 - Fit target: the front part slides into the back part easily yet holds firmly — no rattle, no forcing. The device seats stably and stays easily removable. Verified before installation.
 - Hook back parts: tube diameter, hook opening, wall thickness and the optional 6 mm zip‑tie stabiliser are parameters; brim ears built into the model where the footprint is narrow (§5.1), never left to the print notes.
@@ -19,7 +19,7 @@
 
 | Feature | Rule | Source |
 |---|---|---|
-| Font | Sans‑serif only: Liberation Sans Bold, capitals | (MSF) (project) |
+| Font | Sans‑serif only: Liberation Sans Bold, capitals; other languages and letters: §6.5 | (MSF) (project) |
 | Letter height | > 6 mm (MSF). The training set uses size 5 (≈ 4.8 mm capitals, 1.0 mm strokes) where a larger plate is impossible — recorded as a deviation | (MSF) (project) |
 | Depth or height | 0.6–1.0 mm; never more than 1 mm | (MSF) |
 | Text on vertical faces | > 0.9 mm wide, < 2 mm high | Hydra |

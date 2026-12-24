@@ -25,9 +25,10 @@
 # Classified exception zones for the section check (T19): <item>_zones.json next to the .scad, if present (check_stl.py --zones).
 # Every print STL is also sliced (slicer_dry_run.py: grams, hours, slicer warnings — T15) when prusa-slicer is installed.
 # Every STL is cleaned of zero-area specks (stl_clean.py, logged) before the checks, and every print STL gets a
-# second overhang pass with --min-area 0.02 (small ledges and thin sheets). A warning that means a broken render
-# (an unknown variable, module or function, an undefined operation, a wrong argument name, a 2-manifold or CGAL
-# error) fails the variant.
+# second overhang pass with --min-area 0.02 (small ledges and thin sheets). An error, or a warning that means a broken
+# render (an unknown variable, module or function, a missing library, an undefined operation, a wrong argument name, a
+# size or angle that is no number, a piece left out, a 2-manifold or CGAL error), fails the variant: OpenSCAD writes a
+# file all the same. A failed render leaves no STL, not even one of an earlier run.
 # The one-file Customizer version <item>_customizer.scad is regenerated (flatten_scad.py --verify, which reuses
 # its five-line header) and checked (lint_customizer.py) together with the working file. The first time, give
 # the header values: CZ_NAME="..." CZ_DESCRIPTION="..." CZ_CATEGORY="..." CZ_CREDIT="..." [CZ_LICENSE=MIT].
@@ -51,7 +52,7 @@ set -u
 SCAD="${1:?item.scad}"; VERSION="${2:?version, e.g. 1.0}"; VARIANTS="${3:-}"; CONTEXT="${4:-}"
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 [ -f "$SCAD" ] || { echo "FAIL: $SCAD not found"; exit 1; }
-# STL export uses the Manifold build when it works (several times faster); PNG views always use the native openscad.
+# STL export uses openscad-fast when it works (Manifold, several times faster); PNG views always use the native openscad.
 if [ -z "${OPENSCAD:-}" ]; then
   OPENSCAD=openscad
   if [ -f "$HERE/openscad-fast" ]; then
@@ -63,7 +64,7 @@ NATIVE_OPENSCAD="${NATIVE_OPENSCAD:-openscad}"
 SECTIONS="${SECTIONS-auto}"
 ONLY="${ONLY:-}"
 # Warnings that mean the render did not do what the variant says (keep in step with FATAL in sweep.py)
-FATAL_RE='unknown variable|unknown module|unknown function|undefined operation|not specified as parameter|too many unnamed arguments|2-manifold|cgal error|unable to convert'
+FATAL_RE="unknown variable|unknown module|unknown function|undefined operation|not specified as parameter|too many unnamed arguments|2-manifold|cgal error|unable to convert|can't open|can't find|couldn't be opened|ignoring [23]d child|problem converting rotate|not-a-number|bad range parameter|range check failed|point index|conversion failed|should be a number|could not be converted|invalid type|children index|bad parameter type|support child modules|does not match|requires|unknown value for|for cross\(\)|infinite or nan|but step is"
 DIR="$(cd "$(dirname "$SCAD")" && pwd)"; ITEM="$(basename "${SCAD%.scad}")"
 VDIR="${VERIFY_DIR:-docs/verification/export}"; case "$VDIR" in /*) ;; *) VDIR="$DIR/$VDIR";; esac
 mkdir -p "$DIR/stl" "$DIR/img" "$VDIR"
@@ -84,6 +85,7 @@ declare -A MM_PIECES MM_WHOLE   # multi-material sets: the colour pieces and the
 ZONES_FILE="${ZONES:-$DIR/${ITEM}_zones.json}"; [ -f "$ZONES_FILE" ] || ZONES_FILE=""
 SLICE=""; [ -z "${NO_SLICE:-}" ] && command -v prusa-slicer >/dev/null 2>&1 && SLICE=1
 strip() { sed -E 's/^\[OpenSCAD[^]]*\]: //'; }   # tolerate an older wrapper that prefixed every line
+broken() { strip < "$1" | grep -iE "^(EXPORT-)?ERROR:|^WARNING:.*($FATAL_RE)" | head -1; }   # the first message of a broken render in a log
 wanted() { [ -z "$ONLY" ] && return 0; case ",$ONLY," in *",$1,"*) return 0;; esac; return 1; }
 {
   echo "=== export $(date -u +%FT%TZ)  $ITEM v$VERSION${ONLY:+  (only: $ONLY)}"
@@ -140,18 +142,23 @@ export_one() {   # name, defines, copies
   SEEN="$SEEN$name,"
   while IFS= read -r d; do [ -n "$d" ] && args+=(-D "$d"); done < <(split_defs "$defs")
   echo "--- $name  [$defs]"
+  local stl="$DIR/stl/${ITEM}_${name}_v${VERSION}.stl" log="$VDIR/${name}.log" k=1
+  rm -f "$stl" "$DIR/stl/view_only/$(basename "$stl")"   # what an earlier run left: a failed render must not look like a good one
+  while [ "$k" -le "$copies" ] 2>/dev/null || [ -e "$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl" ]; do   # and its copies, also more than today
+    grep -qsE "^[[:space:]]*${name}_${k}[[:space:]]*(\||$)" "$VARIANTS" "$DIR"/variants*.txt || rm -f "$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl"   # wing_2 can be a variant
+    k=$((k + 1))
+  done
   bad="$(unknown_names "$defs")"
   if [ -n "$bad" ]; then
     echo "FAIL $name — not defined in $(basename "$SCAD") or the libraries it includes: $bad (OpenSCAD would ignore it and export the defaults)"
     FAIL=1; echo "FAIL $name  unknown name(s): $bad  [$defs]" >> "$LOG"; return
   fi
-  local stl="$DIR/stl/${ITEM}_${name}_v${VERSION}.stl" log="$VDIR/${name}.log"
   if ! "$OPENSCAD" -o "$stl" --export-format binstl ${args[@]+"${args[@]}"} "$SCAD" > "$log" 2>&1; then
     local why; why="$(strip < "$log" | grep -E "^(ERROR|WARNING)|Assertion" | head -1 | tr '\n' ' ')"
-    echo "FAIL render $name — ${why:-see ${log#$DIR/}}"; FAIL=1; echo "FAIL render $name  [$defs]  ${why}" >> "$LOG"; return
+    rm -f "$stl"; echo "FAIL render $name — ${why:-see ${log#$DIR/}}"; FAIL=1; echo "FAIL render $name  [$defs]  ${why}" >> "$LOG"; return
   fi
   strip < "$log" | grep -E "^(WARNING|ECHO)" | head -20
-  local fatal; fatal="$(strip < "$log" | grep -E '^(WARNING|ERROR)' | grep -iE "$FATAL_RE" | head -1)"
+  local fatal; fatal="$(broken "$log")"
   if [ -n "$fatal" ]; then
     rm -f "$stl"
     echo "FAIL $name — broken render: $fatal"; FAIL=1; echo "FAIL $name  broken render: $fatal  [$defs]" >> "$LOG"; return
@@ -190,7 +197,7 @@ export_one() {   # name, defines, copies
     mkdir -p "$DIR/stl/view_only"; mv "$stl" "$DIR/stl/view_only/"; stl="$DIR/stl/view_only/$(basename "$stl")"
     EXPECTED+=("$stl"); echo "$verdict $name  view only, not for printing: stl/view_only/$(basename "$stl")  [$defs]" >> "$LOG"
   elif [ "$copies" -gt 1 ] 2>/dev/null; then   # N identical items: one numbered STL per item, so the user just imports them all
-    local k; for k in $(seq 1 "$copies"); do cp "$stl" "$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl"; EXPECTED+=("$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl"); done
+    for k in $(seq 1 "$copies"); do cp "$stl" "$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl"; EXPECTED+=("$DIR/stl/${ITEM}_${name}_${k}_v${VERSION}.stl"); done
     rm -f "$stl"; echo "$verdict $name  $copies copies: ${ITEM}_${name}_1..${copies}_v${VERSION}.stl  [$defs]" | tee -a "$LOG"
     stl="$DIR/stl/${ITEM}_${name}_1_v${VERSION}.stl"
   else
@@ -235,10 +242,13 @@ if [ -n "${COUPON:-}" ] && wanted coupon; then
     echo "--- coupon  [${COUPON_D:-defaults}]"
     CARGS=(); while IFS= read -r d; do [ -n "$d" ] && CARGS+=(-D "$d"); done < <(split_defs "${COUPON_D:-}")
     CSTL="$DIR/stl/${ITEM}_coupon_v${VERSION}.stl"; CLOG="$VDIR/coupon.log"
-    if "$OPENSCAD" -o "$CSTL" --export-format binstl ${CARGS[@]+"${CARGS[@]}"} "$CP" > "$CLOG" 2>&1; then
+    rm -f "$CSTL"
+    "$OPENSCAD" -o "$CSTL" --export-format binstl ${CARGS[@]+"${CARGS[@]}"} "$CP" > "$CLOG" 2>&1; CRC=$?
+    CFATAL="$(broken "$CLOG")"
+    if [ "$CRC" -eq 0 ] && [ -n "$CFATAL" ]; then
+      rm -f "$CSTL"; echo "FAIL coupon — broken render: $CFATAL"; FAIL=1; echo "FAIL coupon broken render: $CFATAL" >> "$LOG"
+    elif [ "$CRC" -eq 0 ]; then
       EXPECTED+=("$CSTL")
-      CFATAL="$(strip < "$CLOG" | grep -E '^(WARNING|ERROR)' | grep -iE "$FATAL_RE" | head -1)"
-      [ -n "$CFATAL" ] && { echo "FAIL coupon — broken render: $CFATAL"; FAIL=1; echo "FAIL coupon broken render: $CFATAL" >> "$LOG"; }
       python3 "$HERE/stl_clean.py" "$CSTL" --quiet | tee -a "$LOG"
       echo "coupon  $(basename "$CSTL")  [${COUPON_D:-defaults}]" >> "$LOG"
       strip < "$CLOG" | grep "^ECHO" | sed 's/^ECHO: //' | tee -a "$LOG"
@@ -253,7 +263,7 @@ if [ -n "${COUPON:-}" ] && wanted coupon; then
         EXPECTED+=("$DIR/img/${ITEM}_coupon.png")
       fi
     else
-      echo "FAIL coupon — $(strip < "$CLOG" | grep -E "^ERROR|Assertion" | head -1)"; FAIL=1; echo "FAIL coupon render" >> "$LOG"
+      rm -f "$CSTL"; echo "FAIL coupon — $(strip < "$CLOG" | grep -E "^ERROR|Assertion" | head -1)"; FAIL=1; echo "FAIL coupon render" >> "$LOG"
     fi
   fi
 fi
@@ -295,4 +305,5 @@ for f in ${EXPECTED[@]+"${EXPECTED[@]}"}; do
 done
 echo "    logs, OpenSCAD output and check files: ${VDIR#$DIR/}/"
 echo "=== done, exit $FAIL  (exporter: $OPENSCAD)" | tee -a "$LOG"
+sed -i "s|$DIR/||g; s|$HERE/|tools/|g" "$VDIR"/*.txt "$VDIR"/*.log "$VDIR"/*.json 2>/dev/null   # no path of this computer in the package
 exit $FAIL

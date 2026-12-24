@@ -133,7 +133,7 @@ Sections at 2 perimeters / 15 % infill are estimated with a skin model (the peri
 | Colour set (T12, multi-toolhead) | pieces = single body (<±%>), no overlap | docs/verification/export/<set>_mm_set.json |
 | Slicer dry run (T15) | <g> g, <h> h on <printer>; slicer warnings: none / <explained> | docs/verification/export/<stl>_slice.json |
 | G-code views (T27, where the print path decides the function) | | docs/verification/export/<stl>_gcode_*.png |
-| Customizer file: exact five-line header, identical geometry (T22) | | flatten_scad.py --verify |
+| Customizer file: header (§7.7), identical geometry (T22) | | flatten_scad.py --verify |
 | Customizer widgets: sliders, menus, help text, part menu (T25) | | lint_customizer.py |
 | All-parts plate and assembled view (T26) | | export log |
 | Structural review (T24) | | section above |
@@ -142,7 +142,7 @@ Every row is rebuilt after the last geometry change — a result from an earlier
 
 ## ATTACHMENTS
 - Files in the package: <item>.scad, <item>_customizer.scad, STLs (one per identical item, with parameter sets and colour-change heights), coupon, renders, tools, brief - none of them containing personal data
-- Designed by Claude (Anthropic) using the MSF 3D printing design skill v<version> — https://github.com/MSF3Dprinting/MSF-3DP-DESIGN-SKILL — for verification and accountability; exporter OpenSCAD 2025.07.18 (Manifold) — recorded in docs/verification/export/EXPORT_LOG.txt
+- Designed by Claude (Anthropic) using the MSF 3D printing design skill v<version> — https://github.com/MSF3Dprinting/MSF-3DP-DESIGN-SKILL — for verification and accountability; exporter OpenSCAD <version from the log> (Manifold) — recorded in docs/verification/export/EXPORT_LOG.txt
 
 | Role | Name | Date |
 |---|---|---|

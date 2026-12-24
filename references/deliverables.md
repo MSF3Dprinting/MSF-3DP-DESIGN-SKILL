@@ -11,12 +11,12 @@ Model → automated checks, structural review (T24) and the pre-review checklist
 
 ### 11.1 Package (every build)
 ```
-<item-slug>_v<x.y>.zip                   the whole folder, one download                                        required
+<item-slug>_v<x.y>.zip                   the whole folder without sweep_out/ (test files), one download        required
 <item-slug>/
   README.md                              short and visual (templates/README_TEMPLATE.md)                       required
   DATASHEET.md                           full datasheet (templates/DATASHEET_TEMPLATE.md)                      required
   <item>.scad                            working file: include <common.scad>, <helpers.scad>; no @ header        required
-  <item>_customizer.scad                 one-file Customizer version, exact five-line header (§7.7)             required
+  <item>_customizer.scad                 one-file Customizer version, header as in §7.7                          required
   <item>_context.scad                    context scene: use <item.scad> + stand-ins, never exported
   common.scad  helpers.scad              next to the part
   variants.txt                           what export.sh exports
@@ -49,7 +49,7 @@ Model → automated checks, structural review (T24) and the pre-review checklist
 - **Licence text appears once**: the `@license` line of the Customizer file header (§7.7) — MIT for a new MSF design, the source's licence for an adapted one. No licence file, no licence lines anywhere else, no certification marks or badges (internal documents). No personal data anywhere (§1.5); the request is identified by request number and department.
 - **Attribution for verification and accountability**: the README (and the DATASHEET) state that the design was made by Claude with the msf-3dp-design skill, its version, and the link https://github.com/MSF3Dprinting/MSF-3DP-DESIGN-SKILL — the exact wording is in the templates.
 - **Hardware**: every fastener and other material is listed with quantity; kit hardware by its kit name (e.g. "2 × bolt M6 × 40 DIN 912 from the kit"); anything else exactly, with two local alternatives and where it can be taken from (§5.4.2).
-- Hand‑off message, ≤ 15 lines: what was built · the sheet · one line per verification group with pass/fail · what was not verified · unverified values · warnings and the advisor decision needed · hardware in one line · how to print (coupon first, its code, then the parts) · the follow‑up schedule in one line · what to click after the print.
+- Hand‑off message, ≤ 15 lines: what was built · the sheet · one line per verification group with pass/fail · what was not verified · unverified values · warnings and the advisor decision needed · hardware in one line · how to print (coupon first, its code, then the parts) · the follow‑up schedule in one line · what to click after the print. For a **revised model that is on the customizer site**: in Manage models open the model with Edit, replace the whole text with the new Customizer file and save. Adding it as a new model would give it another address, and old links would keep showing the old version.
 - A conversation that is about to end (context or tool‑call limit) before release delivers what is verified — the model, the checks, the sheet — and a STATUS.md, never an unchecked package; the next turn first compares the working files with the last delivered package and treats any unknown change as an unverified draft.
 - Before zipping: `grep -rn PLACEHOLDER` returns nothing; the section heights quoted match the check JSON; every number in the README matches the DATASHEET and the export log.
 

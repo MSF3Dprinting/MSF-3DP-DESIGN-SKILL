@@ -3,7 +3,7 @@
  *                    tabs, holding one handheld device, plus a removable perforated floor insert that keeps the
  *                    device out of spilled fluid and lifts out for cleaning. A worked example of the file
  *                    conventions of the msf-3dp-design skill; not an MSF product.
- * Version:           1.5 2026-11-30   Designer: Claude, msf-3dp-design skill v1.5.0
+ * Version:           1.6 2026-12-24   Designer: Claude, msf-3dp-design skill v1.6.0
  * Critical part:     no
  * Material:          any on the shelf (PETG or PLA); clinical use -> light colour
  * Environment:       indoor, wiped with Surfanios / bleach / IPA
@@ -25,7 +25,7 @@
  * Unverified values: dev_w, dev_d, dev_h (example only)
  * Flags:             none
  * Deviations:        none
- * Verified:          checks and sweep with scripts/ (OpenSCAD 2025.07 Manifold export)
+ * Verified:          checks and sweep with scripts/ (OpenSCAD 2026.08.01 and 2025.07, Manifold export)
  * Not verified:      physical print
  * Approval:          n/a (example)
  * ========================== */
@@ -65,8 +65,6 @@ hex_cell = 8; // [5:1:12]
 /* [Mounting] */
 // How the pocket is fixed
 mount = "m6"; // [m6:Kit M6 bolts through a board or panel, m3:Kit M3 bolts through a board or panel, screw:Two wall screws with plugs - local hardware]
-// Thickness of the board or panel behind the pocket, mm (kit bolts only)
-board_t = 18; // [3:1:40]
 // Wall screw diameter, mm (wall screws only)
 screw_d = 4.5; // [3:0.5:6]
 // Width of each side tab, mm (grows by itself when the washer or screw head needs more)
@@ -89,6 +87,8 @@ plate_gap = 5; // [3:1:20]
 /* [Preview] */
 // Show the board and the device in preview (never exported)
 show_ghosts = true;
+// Thickness of the board or panel behind the pocket, mm (only for the kit bolt length in the HARDWARE line and for the preview)
+board_t = 18; // [3:1:40]
 
 // ===== Derived values =====
 in_w = dev_w + 2 * dev_clr;
@@ -125,12 +125,12 @@ function ex_insert_t() = insert_t;
 function ex_size() = [total_w, out_d, h];
 
 // ===== Input validation =====
-assert(wall_t >= min_wall - 0.001, str("wall_t must be at least ", min_wall, " mm"));
-assert(floor_t >= min_base - 0.001, str("floor_t must be at least ", min_base, " mm"));
-assert(insert_t >= min_base - 0.001, str("insert_t must be at least ", min_base, " mm"));
-assert(h >= seat_d + 2, "the pocket is too low for the fixing hardware — raise dev_h or pocket_frac");
-assert(drain == 0 || drain + 2 * bolt_wall <= min(in_w, in_d) + 0.001, "drain hole too large for the floor");
-assert(total_w + ear_d <= max_part[0] && out_d + ear_d <= max_part[1] && h <= max_part[2], "part exceeds the maximum part size (brim ears included)");
+assert(wall_t >= min_wall - 0.001, str("Wall t is too thin: make it at least ", min_wall, " mm"));
+assert(floor_t >= min_base - 0.001, str("Floor t is too thin: make it at least ", min_base, " mm"));
+assert(insert_t >= min_base - 0.001, str("Insert t is too thin: make it at least ", min_base, " mm"));
+assert(h >= seat_d + 2, "The pocket is too low for its bolts or screws: make Dev h or Pocket frac larger");
+assert(drain == 0 || drain + 2 * bolt_wall <= min(in_w, in_d) + 0.001, "The drainage hole is too large for the floor: make Drain smaller, or Dev w and Dev d larger");
+assert(total_w + ear_d <= max_part[0] && out_d + ear_d <= max_part[1] && h <= max_part[2], str("The part is larger than ", max_part[0], " x ", max_part[1], " x ", max_part[2], " mm: make Dev w, Dev d, Dev h or Ear d smaller"));
 if (hz != hole_z) echo(str("NOTE: hole_z ", hole_z, " moved to ", hz, " mm to keep the hardware on the tab"));
 if (cr < corner_r) echo(str("NOTE: corner_r ", corner_r, " reduced to ", cr, " mm — the side walls are too short for it"));
 if (tab_we != tab_w) echo(str("NOTE: tab_w ", tab_w, " widened to ", tab_we, " mm for the washer or screw head"));
