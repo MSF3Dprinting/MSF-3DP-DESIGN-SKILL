@@ -27,6 +27,9 @@ import sys
 
 import numpy as np
 
+sys.dont_write_bytecode = True   # no __pycache__ next to the scripts
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # check_stl.py, also with python3 -I
+
 
 def calibrate(spec):
     try:
@@ -43,7 +46,8 @@ def calibrate(spec):
 
 def section_polylines(mesh, z):
     """Closed polylines (in x, y) of the mesh cut at height z."""
-    sec = mesh.section(plane_origin=[0, 0, z], plane_normal=[0, 0, 1])
+    from check_stl import clear_plane
+    sec = mesh.section(plane_origin=[0, 0, clear_plane(mesh, 2, z)], plane_normal=[0, 0, 1])
     if sec is None:
         return []
     lines = []

@@ -122,18 +122,20 @@ for (i = [0 : row1_n - 1]) echo(str("row 1 step ", i + 1, ": clearance ", c1[i],
 if (row2_n > 0) for (i = [0 : row2_n - 1]) echo(str("row 2 step ", chr(65 + i), ": clearance ", c2[i], per_side2 ? " per side" : " on the diameter/width"));
 
 // ===== Modules =====
-// 2D opening for one step; all shapes are centred on the origin and convex.
-module opening2d(f, nom, len, fl, c, ps) {
-    a = add(c, ps);
-    if (f == "round") circle(d = nom + a);
-    else if (f == "square") square(nom + a, center = true);
-    else if (f == "rect") square([nom + a, len + a], center = true);
-    else if (f == "slot") hull() { translate([0, -(len - nom) / 2]) circle(d = nom + a); translate([0, (len - nom) / 2]) circle(d = nom + a); }
-    else if (f == "dshaft") intersection() {
-        circle(d = nom + a);
-        if (fl > 0) translate([-nom, -(nom + a) / 2]) square([2 * nom, fl + a]);
-    }
-}
+// Outline of the opening for one step, centred on the origin, as corners for flared_opening() — all sharp, so
+// the flare and the lead-in follow the mitre (helpers.scad: lofted, no hull).
+function opening_outline(f, nom, len, fl, c, ps) =
+    let(a = add(c, ps), d = nom + a, r = d / 2, k = max(24, $fn > 0 ? $fn : 32))
+    f == "square" ? rect_outline([d, d], 0) :
+    f == "rect"   ? rect_outline([d, len + a], 0) :
+    f == "slot" && (len - nom) / 2 >= 0.05 ?           // two half circles, centres (len - nom) / 2 from the middle
+        let(y = (len - nom) / 2, m = ceil(k / 2))
+        concat([for (i = [0 : m]) [[r * cos(180 + 180 * i / m), -y + r * sin(180 + 180 * i / m)], 0]],
+               [for (i = [0 : m]) [[r * cos(180 * i / m), y + r * sin(180 * i / m)], 0]]) :
+    f == "dshaft" && fl > 0 && fl + a - r < r ?        // the arc below the flat, from its left end to its right end
+        let(al = asin((fl + a - r) / r))
+        [for (i = [0 : k]) let(t = 180 - al + (180 + 2 * al) * i / k) [[r * cos(t), r * sin(t)], 0]] :
+    circle_outline(d, k);
 
 module deboss(txt) {
     translate([0, 0, plate_t - label_depth])
@@ -152,7 +154,7 @@ module row(f, nom, len, fl, cs, ps, y, cell_w, ey, lettered, edge_y, sgn) {
     for (i = [0 : n - 1]) {
         x = (i - (n - 1) / 2) * cell_w;
         code = lettered ? chr(65 + i) : str(i + 1);
-        translate([x, y + label_h / 2, 0]) flared_cutter(plate_t, opening_c_bot, lead_in) opening2d(f, nom, len, fl, cs[i], ps);
+        translate([x, y + label_h / 2, 0]) flared_opening(opening_outline(f, nom, len, fl, cs[i], ps), plate_t, opening_c_bot, lead_in);
         if (mark == "deboss") translate([x, y - ey / 2 - margin / 2, 0]) deboss(code);  // label below the opening
         if (mark == "notch") translate([x, 0, 0]) notches(i + 1, edge_y, sgn);
     }

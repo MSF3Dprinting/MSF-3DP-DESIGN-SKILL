@@ -27,6 +27,11 @@ section_axis = "x"; // [x:X - cut from left to right, y:Y - cut from front to ba
 // Position of the section plane along its normal, mm
 ctx_section_at = 0; // [-100:1:100]
 
+// Large parts: the exported assembled view instead of rendering the modules again in the installed and section
+// scenes (seconds instead of minutes per scene) — e.g. "stl/view_only/<item>_assembly_v1.0.stl", exported with
+// the same overrides as the picture; "" = render the modules
+ctx_installed_stl = "";
+
 /* [Stand-ins — illustration only] */
 // Wall or board width, mm
 ctx_wall_w = 240; // [100:10:600]
@@ -40,7 +45,9 @@ assert(scene == "installed" || scene == "exploded" || scene == "section", str("u
 assert(section_axis == "x" || section_axis == "y", str("section_axis must be x or y, not ", section_axis));
 
 // (2) the part as installed, and its pieces for the exploded view (modules of the item)
-module part_installed() { assembled(); }                      // example: pocket with the floor insert in place
+module part_installed() {                                      // example: pocket with the floor insert in place
+    if (ctx_installed_stl != "") import(ctx_installed_stl, convexity = 10); else assembled();
+}
 module part_exploded(e) { holder(); translate([0, 0, e]) floor_insert_in_place(); }
 module floor_insert_in_place() { translate([0, 0, ex_device_z() - ex_insert_t()]) floor_insert(); }
 
@@ -61,7 +68,9 @@ module scene_exploded() {
 }
 module scene_section() {
     // Cut faces take the cutter's colour in the OpenCSG preview; render() each part first.
-    cutter = section_axis == "x" ? [ctx_section_at, -1000, -1000] : [-1000, ctx_section_at, -1000];
+    // Keep the half the camera looks at, so the picture shows the cut face: render_views.py looks at an X section
+    // from +X (it removes x > at) and at a Y section from -Y, the front (it removes y < at).
+    cutter = section_axis == "x" ? [ctx_section_at, -1000, -1000] : [-1000, ctx_section_at - 2000, -1000];
     color("white") render() difference() { part_installed(); translate(cutter) cube(2000); }
     color("lightblue") render() difference() { device_standin(); translate(cutter) cube(2000); }
 }

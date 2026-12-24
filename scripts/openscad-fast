@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
-# openscad-fast — OpenSCAD 2025.07 with the Manifold engine (npm openscad-wasm), same arguments as `openscad`
-# for geometry export (-o out.stl -D ... file.scad) and --version. No PNG and no 3MF here: use `openscad` (native)
-# for images. Messages are printed without prefix, exactly like the native binary.
+# openscad-fast — the exporter, with the Manifold engine and the same arguments as `openscad` for geometry export
+# (-o out.stl -D ... file.scad) and --version: OpenSCAD 2026.08.01, the version of the MSF customizer site, when
+# install_openscad.sh could put it in $HOME/.openscad-site; otherwise OpenSCAD 2025.07 (npm openscad-wasm). Use
+# `openscad` (native 2021.01) for images. Messages are printed without prefix, exactly like the native binary.
+if [[ " $* " == *" -P "* ]]; then   # a set name that the -p file does not have: OpenSCAD would export the defaults without a message
+  python3 -c '
+import json, sys
+a = sys.argv[1:]
+f, want = (a[a.index(o) + 1] if o in a[:-1] else "" for o in ("-p", "-P"))
+try: sets = json.load(open(f, encoding="utf-8"))["parameterSets"]
+except Exception as e: sys.exit(f"ERROR: cannot read the parameter sets (-p {f}): {e}")
+want in sets or sys.exit(f"ERROR: no parameter set {want!r} in {f}, it has: " + ", ".join(sets))' "$@" || exit 1
+fi
+SITE="$HOME/.openscad-site/squashfs-root/AppRun"
+"$SITE" --version >/dev/null 2>&1 && exec "$SITE" --backend=manifold "$@"
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"   # resolve the symlink (/usr/local/bin/openscad-fast) to the real folder
 exec node "$HERE/openscad_manifold.mjs" "$@"

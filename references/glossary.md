@@ -37,4 +37,12 @@
 - **Counterbore / captive nut** — a pocket that sinks a bolt head below the surface / a hexagonal pocket that holds a nut so it cannot turn.
 - **Concept card** — one drawing and a few sentences that say how the part will work (what holds the device, what the device feels, how it could fail), confirmed before any sizes.
 - **Follow‑up check** — looking at an installed part again on a schedule (2 weeks, 1 month, 3 months) for cracks, wear and loosening, before deciding to keep, reprint or redesign it.
-
+- **Loft** — a solid made by joining outlines stacked at different heights (the bottom chamfer, the straight wall, the top chamfer) into one closed skin; how we build one smooth, continuous body without seams.
+- **Grown prism** — a flat shape raised straight up whose edges widen or narrow at 45° like a chamfer, built as one solid rather than by merging pieces.
+- **Swept tube** — a rounded edge made by moving one small profile along a whole path (round an opening, along a cut), so the rounding has no joins.
+- **Skin model** — how we estimate the strength of a printed part: at the default settings mostly the outer walls (2 perimeters) carry the load, like a hollow tube rather than a solid block.
+- **Island** — a piece of the part that would start printing in mid‑air with nothing under it; we design so there is none.
+- **Random probe** — a test that sets every slider to random values at once, many times over, to find combinations that break the model; each slider alone can be fine and still fail together with another.
+- **Area picker** — when you want something changed, the areas (for example fixing · width · pockets) are offered as buttons with their numbers, so a change can be chosen with clicks; typing stays possible.
+- **Verification folder** — `docs/verification/export/` in the package: the logs, check results, sweep reports and slicer figures that prove the files were checked; the `stl/` folder holds only what you print.
+- **G‑code view (T27)** — a picture of the lines the printer's nozzle will lay down, taken from the slicer, used to check thin walls, small text and openings before anything is printed.
